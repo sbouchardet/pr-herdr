@@ -49,11 +49,10 @@ type Placement struct {
 
 // Describe is a one-line human description, used by poll output.
 func (pl Placement) Describe() string {
-	where := pl.Workspace
+	s := fmt.Sprintf("open tab %s in workspace %q", pl.Key, pl.Workspace)
 	if pl.Session != "" {
-		where = pl.Session + "/" + where
+		s += fmt.Sprintf(" of session %q", pl.Session)
 	}
-	s := fmt.Sprintf("open tab %s in workspace %q", pl.Key, where)
 	if pl.PaneID != "" {
 		s += " (pane " + pl.PaneID + ")"
 	}
@@ -184,16 +183,17 @@ func (p *Poller) place(ctx context.Context, res *Result, current *state.State, d
 		if e.Placed || e.PaneID != "" || e.Snapshot == nil || e.Snapshot.State != "OPEN" || proj == nil || proj.Workspace == "" {
 			continue
 		}
-		h := p.Herdr.In(proj.Session)
-		up, seen := alive[proj.Session]
+		session := proj.HerdrSession()
+		h := p.Herdr.In(session)
+		up, seen := alive[session]
 		if !seen {
 			up = h.Ping(ctx) == nil
-			alive[proj.Session] = up
+			alive[session] = up
 		}
 		if !up {
 			continue
 		}
-		pl := Placement{Key: key, Session: proj.Session, Workspace: proj.Workspace, Cwd: proj.Cwd, Agent: proj.Agent}
+		pl := Placement{Key: key, Session: session, Workspace: proj.Workspace, Cwd: proj.Cwd, Agent: proj.Agent}
 		if dryRun {
 			res.Placed = append(res.Placed, pl)
 			continue
@@ -217,10 +217,10 @@ func (p *Poller) place(ctx context.Context, res *Result, current *state.State, d
 			}
 		}
 		res.Placed = append(res.Placed, pl)
-		p.Log.Info("opened tab", "pr", key, "session", proj.Session, "workspace", proj.Workspace, "pane", pane)
+		p.Log.Info("opened tab", "pr", key, "session", session, "workspace", proj.Workspace, "pane", pane)
 		err = p.Store.Update(func(st *state.State) error {
 			if e, ok := st.PRs[key]; ok {
-				e.PaneID, e.Session, e.PaneTitle, e.Placed = pane, proj.Session, line, true
+				e.PaneID, e.Session, e.PaneTitle, e.Placed = pane, session, line, true
 			}
 			return nil
 		})

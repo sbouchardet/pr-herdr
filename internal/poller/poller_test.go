@@ -365,3 +365,21 @@ func TestAgentName(t *testing.T) {
 		}
 	}
 }
+
+func TestRepoWithoutSessionOpensInDefault(t *testing.T) {
+	p, gh, h := setup(t)
+	withConfig(t, p, "[[repos]]\nrepo = \"acme/app\"\nworkspace = \"app PRs\"\n")
+	gh.search = []string{"acme/app#7"}
+	gh.prs["acme/app#7"] = snap(nil)
+	res, err := p.Cycle(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls(h, "open@default | app PRs | acme/app#7") != 1 || res.Placed[0].Session != "default" {
+		t.Fatalf("calls %v, placed %+v", h.Recorded(), res.Placed)
+	}
+	st, _ := p.Store.Read()
+	if st.PRs["acme/app#7"].Session != "default" {
+		t.Fatalf("entry session %q", st.PRs["acme/app#7"].Session)
+	}
+}

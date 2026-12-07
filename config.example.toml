@@ -43,8 +43,8 @@ action = "notify"
 # Repos: which repos are followed, and where their PRs' panes go.
 #   repo       "owner/repo" or a glob such as "owner/*" (required); the first
 #              matching entry wins
-#   session    herdr session (`herdr session list`); omit for the session the
-#              daemon runs in
+#   session    herdr session (`herdr session list`); omit it for herdr's
+#              "default" session (`pr-herdr doctor` says so)
 #   workspace  workspace label (created if missing). When set, every new PR of
 #              the repo gets its own tab there, linked to it. Omit it to
 #              only get notifications and the repo's rules.

@@ -126,13 +126,13 @@ func repoDetail(ctx context.Context, h herdr.Client, p config.Repo) string {
 	if p.Workspace == "" {
 		return p.Repo + ": notifications and rules only (no workspace)"
 	}
-	session := p.Session
-	if session == "" {
-		session = "daemon's session"
+	session := fmt.Sprintf("session %q", p.HerdrSession())
+	if p.Session == "" {
+		session += " (no session configured, using the default)"
 	}
 	state := "running"
-	if h.In(p.Session).Ping(ctx) != nil {
+	if h.In(p.HerdrSession()).Ping(ctx) != nil {
 		state = "not running; tabs wait for it"
 	}
-	return fmt.Sprintf("%s → workspace %q in %s (%s)", p.Repo, p.Workspace, session, state)
+	return fmt.Sprintf("%s → workspace %q in %s, %s", p.Repo, p.Workspace, session, state)
 }

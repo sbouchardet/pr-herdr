@@ -26,6 +26,12 @@ notification or sends a prompt to the herdr pane linked to the PR.
 
 ## Install
 
+Requires herdr ≥ 0.9.5 on Linux or macOS, and the
+[GitHub CLI](https://cli.github.com) logged in (`gh auth login`): pr-herdr
+reads GitHub with `gh auth token`.
+
+### 1. CLI
+
 `install.sh` downloads the latest release for your system (Linux or macOS,
 amd64 or arm64), checks its SHA-256 and installs the `pr-herdr` binary in
 `~/.local/bin`. While the repository is private, it downloads through the
@@ -49,33 +55,36 @@ daemon, unregisters the plugin from herdr, and deletes the binary, the state
 config (`$(herdr plugin config-dir pr-herdr)`, including `.env`). Tabs
 pr-herdr opened in herdr are left as they are.
 
-## Install for development
-
-Requires herdr ≥ 0.7.5 on Linux or macOS. You also need the
-[GitHub CLI](https://cli.github.com), authenticated with `gh auth login`.
-The token comes from `gh auth token`.
-
-### 1. CLI
-
-```sh
-make install               # builds and copies to ~/.local/bin/pr-herdr
-```
-
 ### 2. Plugin
 
 ```sh
-herdr plugin link "$PWD"                 # local development
+herdr plugin install sbouchardet/pr-herdr
+```
+
+The plugin runs the CLI installed above (found in `PATH` or `~/.local/bin`);
+it doesn't build anything. On every herdr start it starts the pr-herdr daemon,
+and it adds two actions: "PR Herdr: poll now" and "PR Herdr: stop tracking PRs
+in this pane". To start the daemon right away, without restarting herdr, run
+`pr-herdr daemon start`. Then configure it (see
+[Configuration](#configuration)) and check everything with `pr-herdr doctor`.
+
+## Install for development
+
+```sh
+make install               # builds and copies to ~/.local/bin/pr-herdr
+herdr plugin link "$PWD"   # registers this checkout as the plugin
 CFG="$(herdr plugin config-dir pr-herdr)"
 cp config.example.toml "$CFG/config.toml"   # optional
 ```
 
-> Integrating the Go binary with herdr (the `herdr-plugin.toml` manifest) is
-> the next step.
+The plugin runs whatever `pr-herdr` is in `PATH` or `~/.local/bin`, so
+`make install` is all it takes to try a change.
+
+How pr-herdr is built, and why: [`docs/arch.md`](docs/arch.md).
 
 ## Usage
 
-The daemon must be running for `track` and `poll`. herdr starts it; to start
-it by hand, run `pr-herdr daemon start`.
+herdr starts the daemon (to start it by hand: `pr-herdr daemon start`).
 
 ```sh
 pr-herdr track https://github.com/acme/app/pull/7   # link to the current pane
@@ -89,6 +98,21 @@ pr-herdr daemon start | stop | status
 pr-herdr events                                      # event kinds for rules
 pr-herdr doctor                                      # diagnostics
 ```
+
+| Command | What it does | Without the daemon |
+|---|---|---|
+| `track <pr>` | Tracks an open PR (URL or `owner/repo#N`) and links it to a pane: the current one (`$HERDR_PANE_ID`), `--pane ID`, or none with `--no-pane`. A pane can track several PRs. Refuses merged or closed PRs. | fails |
+| `untrack [<pr>]` | Stops tracking a PR, or with `--pane ID` (default: the current pane) every PR of that pane. | works |
+| `list [--json]` | Every tracked PR, its pane and status. | works |
+| `poll` | Asks the daemon for a cycle now and prints its events and actions. | only warns |
+| `poll --dry-run` | Runs a cycle here and prints what would happen; runs no action and saves nothing. | works |
+| `daemon start` | Starts the daemon in the background; a no-op if it's running. Needs herdr running. | — |
+| `daemon stop`, `daemon status` | Stops it; shows whether it runs (exit code 1 if not), its last cycle and log. | — |
+| `events` | The event kinds rules can match. | works |
+| `doctor` | Checks config, GitHub auth, herdr, repos and the daemon. | works |
+| `version` | Prints the version. | works |
+
+The daemon exits by itself when herdr stops.
 
 ## Configuration
 
@@ -113,7 +137,7 @@ action = "notify"                 # notify | prompt | run
 
 [[repos]]                         # which repos are followed, and where
 repo      = "acme/app"            # or a glob: "acme/*"
-session   = "work"                # herdr session; omit for the daemon's
+session   = "work"                # herdr session; omit for "default"
 workspace = "app PRs"             # one tab per PR here; omit for no tabs
 cwd       = "~/code/app"          # directory the PR's tab opens in
 agent     = "claude"              # agent started in the tab
@@ -169,7 +193,7 @@ you work on something else.
 
    ```sh
    pr-herdr poll --dry-run
-   # would open tab acme/app#42 in workspace "app PRs", start claude
+   # would open tab acme/app#42 in workspace "app PRs" of session "default", start claude
    ```
 
 3. Open a PR on GitHub. Within one poll interval, a tab `acme/app#42` appears

@@ -2,23 +2,27 @@ id = "pr-herdr"
 name = "PR Herdr"
 description = "Watches your GitHub PRs and notifies or prompts the herdr pane tracking each one."
 version = "0.1.0"
-min_herdr_version = "0.7.5"
+min_herdr_version = "0.9.5" # the oldest herdr pr-herdr was tested with
 # The daemon detaches with setsid, so Unix only.
 platforms = ["linux", "macos"]
 
-# Expects the pr-herdr binary in PATH (`make install`).
-# Startup hooks are one-shot: `daemon start` is a no-op if the daemon is already running.
+# Every command runs the installed pr-herdr CLI (install.sh) through bin/launch,
+# which finds it in PATH or ~/.local/bin. herdr runs plugin commands from the
+# plugin directory, so the relative path resolves there.
+
+# Starts the daemon when the herdr server starts. A no-op if it's already
+# running; the daemon exits by itself when herdr stops.
 [[startup]]
-command = ["pr-herdr", "daemon", "start"]
+command = ["/bin/sh", "bin/launch", "daemon", "start"]
 
 [[actions]]
 id = "poll"
 title = "PR Herdr: poll now"
 contexts = ["workspace"]
-command = ["pr-herdr", "poll"]
+command = ["/bin/sh", "bin/launch", "poll"]
 
 [[actions]]
 id = "untrack"
 title = "PR Herdr: stop tracking PRs in this pane"
 contexts = ["workspace"]
-command = ["pr-herdr", "action", "untrack"]
+command = ["/bin/sh", "bin/launch", "action", "untrack"]

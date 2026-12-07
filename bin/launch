@@ -1,0 +1,18 @@
+#!/bin/sh
+# Runs the installed pr-herdr for herdr-plugin.toml. herdr runs plugin commands
+# without a shell and its PATH may lack ~/.local/bin, so look there too.
+# Install the CLI with install.sh (see README).
+set -eu
+
+for bin in "$(command -v pr-herdr 2>/dev/null || true)" "$HOME/.local/bin/pr-herdr"; do
+  if [ -n "$bin" ] && [ -x "$bin" ]; then
+    exec "$bin" "$@"
+  fi
+done
+
+msg="pr-herdr is not installed (not in PATH nor ~/.local/bin). Install it with install.sh."
+echo "$msg" >&2
+if [ -n "${HERDR_BIN_PATH:-}" ]; then
+  "$HERDR_BIN_PATH" notification show "PR Herdr" --body "$msg" >/dev/null 2>&1 || true
+fi
+exit 1

@@ -138,7 +138,7 @@ cwd = "~/src"
 		t.Fatal(err)
 	}
 	p := cfg.RepoFor("ACME/App")
-	if p == nil || p.Session != "" || p.Cwd != filepath.Join(home, "src") {
+	if p == nil || p.HerdrSession() != "default" || p.Cwd != filepath.Join(home, "src") {
 		t.Fatalf("repo %+v", p)
 	}
 	if cfg.Follows("other/x") || !cfg.Follows("acme/x") {
@@ -177,5 +177,15 @@ func TestConfigDirWithoutHerdr(t *testing.T) {
 	want := filepath.Join(cfgHome, "herdr", "plugins", "config", "pr-herdr")
 	if got := ConfigDir(context.Background()); got != want {
 		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+func TestRepoWithoutSessionUsesDefault(t *testing.T) {
+	cfg, err := Parse("[[repos]]\nrepo = \"a/b\"\nworkspace = \"w\"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := cfg.Repos[0]; r.Session != "" || r.HerdrSession() != DefaultSession {
+		t.Fatalf("session %q, herdr session %q", r.Session, r.HerdrSession())
 	}
 }

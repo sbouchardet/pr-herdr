@@ -103,11 +103,22 @@ func (s *StringList) UnmarshalTOML(v any) error {
 // their panes go and which extra rules apply to them.
 type Repo struct {
 	Repo      string `toml:"repo"`      // "owner/repo" or a glob such as "owner/*"
-	Session   string `toml:"session"`   // herdr session; "" = the one the daemon runs in
+	Session   string `toml:"session"`   // herdr session; "" = DefaultSession (see HerdrSession)
 	Workspace string `toml:"workspace"` // workspace label; "" = no automatic pane
 	Cwd       string `toml:"cwd"`       // directory the PR's tab opens in
 	Agent     string `toml:"agent"`     // agent kind started in the PR's pane (herdr agent start --kind)
 	Rules     []Rule `toml:"rules"`     // added to the global rules for this repo's PRs
+}
+
+// DefaultSession is the herdr session used when a [[repos]] entry sets none.
+const DefaultSession = "default"
+
+// HerdrSession is the herdr session the repo's tabs go to: Session, or DefaultSession.
+func (p Repo) HerdrSession() string {
+	if p.Session == "" {
+		return DefaultSession
+	}
+	return p.Session
 }
 
 // Matches reports whether the entry covers a repo ("owner/repo", case-insensitive).
@@ -230,9 +241,6 @@ func Parse(data string) (*Config, error) {
 		}
 		if p.Agent != "" && p.Workspace == "" {
 			return nil, fmt.Errorf("%s: agent needs workspace (the agent runs in the PR's pane)", where)
-		}
-		if p.Session == "default" {
-			p.Session = ""
 		}
 		p.Cwd = expandHome(p.Cwd)
 		if err := normalizeRules(p.Rules, where+" rule"); err != nil {

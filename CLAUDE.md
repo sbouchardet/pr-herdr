@@ -36,12 +36,28 @@ A fake herdr is a unix socket that answers `{"result":{"type":"pong"}}` plus a n
   deliberately no `daemon run` (it duplicates `poll`), no Ctrl+click/link handler (a pane may
   display other panes' PRs, so a click doesn't imply ownership), and no `completion` command.
 
+## Repos (agreed with the user; don't change without asking)
+
+- With `[[repos]]` configured, **only** PRs of the listed repos are followed; without any,
+  every discovered PR is (notify-only). `track` works for any PR.
+- A `[[repos]]` entry with a `workspace` gets **one tab per PR, opened automatically** when the PR is first
+  seen, in its `session` (one daemon talks to every session through its socket). The tab opens in
+  `cwd` and may start an `agent`. It's opened **once** (`Entry.Placed`): a closed tab isn't
+  reopened, and hand-tracked PRs never get one. A PR whose session is down waits, notify-only.
+  Tabs of merged/closed PRs stay open.
+- **pr-herdr doesn't create worktrees or check out branches** (the user decided that's not its
+  job, and herdr's own worktrees are one workspace each). Prompts tell the agent what to do.
+- Per-event prompts live in rules: `[[repos.rules]]` are added to the global `[[rules]]` for
+  that repo's PRs. There's no separate `[prompts]` table.
+
 ## Architecture
 
 `cmd/pr-herdr` → `internal/cli` (cobra) wires everything. Data flow of one cycle
-(`poller.Cycle`): GitHub search for discovery → fetch a snapshot per PR (`github`, GraphQL,
-flattened) → `diff.Diff(old, new)` yields events → state saved → `rules.Plan` turns each event into
-actions → `rules.Executor` performs them through `notify` notifiers or the `herdr.Client`.
+(`poller.Cycle`): GitHub search for discovery (filtered by `Config.Follows`) → fetch a snapshot
+per PR (`github`, GraphQL, flattened) → `diff.Diff(old, new)` yields events → state saved →
+`rules.Plan` turns each event into actions (`Config.RulesFor`: global + `[[repos.rules]]`) →
+`rules.Executor` performs them through `notify` notifiers or the `herdr.Client` → `place` opens
+tabs for new PRs of repos with a workspace.
 
 - **Only the daemon runs real cycles.** That's why `poll` goes through it: two concurrent cycles
   would diff against the same old snapshot and fire duplicate events. `Plan` is pure, so dry-run
@@ -57,9 +73,12 @@ actions → `rules.Executor` performs them through `notify` notifiers or the `he
   `prompt`/`run`/pane titles are *not* notifiers: they go through `herdr.Client`.
 - **herdr access** goes through the CLI (`HERDR_BIN_PATH`, else PATH), as herdr's plugin docs
   recommend. The one exception is `Ping`, which dials the API socket directly (documented `ping`
-  method). `herdrtest.Fake` is the shared test double.
-- **State** (`state.json`): key `owner/repo#N` → `{pane_id, source: manual|discovered, snapshot,
-  pane_title}`. Every write goes through `Store.Update` (flock + atomic rename), and GitHub calls
+  method). `herdrtest.Fake` is the shared test double. `Client.In(session)` targets another
+  session by setting `HERDR_SOCKET_PATH` for the herdr CLI (`SessionSocket`); `""` is the
+  daemon's own. Pane ids are per session, so state entries and actions carry `session`.
+  Panes of a session that's down are never unlinked.
+- **State** (`state.json`): key `owner/repo#N` → `{pane_id, session, source: manual|discovered,
+  snapshot, pane_title, placed}`. Every write goes through `Store.Update` (flock + atomic rename), and GitHub calls
   stay outside the lock.
 - **Diff rules**: the first snapshot is a baseline (no events). Reviews are diffed by id, comments by
   count. Non-OPEN PRs are dropped after their terminal event. Discovered, unlinked PRs are dropped
@@ -74,7 +93,14 @@ actions → `rules.Executor` performs them through `notify` notifiers or the `he
   in pane shells that lack the plugin env vars, and must share state with the daemon.
   `config.toml` parsing is strict: unknown keys are errors.
 
-## Unverified against a live herdr
+## Verified against a live herdr (0.9.5)
 
-`herdr pane report-metadata --title`, whether pane shells get `HERDR_PANE_ID`, the exact
-`notification show` behavior when no client is attached, and the socket `ping` response shape.
+Verified: `ping`, `workspace list/create`, `tab create/rename`, `pane get`,
+`pane report-metadata --title` (shows as the pane title), `agent start` and `agent prompt`
+(the agent answered), and that the herdr CLI honors `HERDR_SOCKET_PATH`. herdr rejects agent
+names outside `^[a-z][a-z0-9_-]{0,31}$` (`agentName`). The shapes of these commands' JSON
+answers come from `herdr api schema --json`.
+
+Still unverified: whether `notification show` is visible (it returns success), whether pane
+shells get `HERDR_PANE_ID` and `HERDR_SESSION`, and a second *running* session (only a stopped
+one was tried).

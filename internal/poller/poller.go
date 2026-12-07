@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/sbouchardet/pr-herdr/internal/config"
@@ -31,7 +32,35 @@ type Result struct {
 	Tracked int            `json:"tracked"`
 	Events  []diff.Event   `json:"events"`
 	Actions []rules.Action `json:"actions"`
+	Placed  []Placement    `json:"placed,omitempty"`
 	Errors  []string       `json:"errors,omitempty"`
+}
+
+// Placement is a tab opened (or, in a dry run, to be opened) for a repo's PR.
+type Placement struct {
+	Key       string `json:"key"`
+	Session   string `json:"session,omitempty"`
+	Workspace string `json:"workspace"`
+	Cwd       string `json:"cwd,omitempty"`
+	Agent     string `json:"agent,omitempty"`
+	PaneID    string `json:"pane_id,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+// Describe is a one-line human description, used by poll output.
+func (pl Placement) Describe() string {
+	where := pl.Workspace
+	if pl.Session != "" {
+		where = pl.Session + "/" + where
+	}
+	s := fmt.Sprintf("open tab %s in workspace %q", pl.Key, where)
+	if pl.PaneID != "" {
+		s += " (pane " + pl.PaneID + ")"
+	}
+	if pl.Agent != "" {
+		s += ", start " + pl.Agent
+	}
+	return s
 }
 
 // Poller holds a cycle's dependencies.
@@ -45,10 +74,13 @@ type Poller struct {
 }
 
 type delivery struct {
-	event  diff.Event
-	snap   github.Snapshot
-	paneID string
+	event   diff.Event
+	snap    github.Snapshot
+	paneID  string
+	session string
 }
+
+type title struct{ session, pane, text string }
 
 // Cycle runs one poll cycle. With dryRun nothing is written and no action runs:
 // the Result lists what would have happened.
@@ -64,7 +96,9 @@ func (p *Poller) Cycle(ctx context.Context, dryRun bool) (*Result, error) {
 				continue
 			}
 			for _, k := range keys {
-				discovered[k] = true
+				if p.Cfg.Follows(repoOf(k)) {
+					discovered[k] = true
+				}
 			}
 		}
 	}
@@ -98,7 +132,7 @@ func (p *Poller) Cycle(ctx context.Context, dryRun bool) (*Result, error) {
 	}
 
 	var deliveries []delivery
-	var titles [][2]string // pane, title
+	var titles []title
 	apply := func(st *state.State) error {
 		deliveries, titles = p.apply(st, discovered, snapshots)
 		res.Tracked = len(st.PRs)
@@ -112,14 +146,14 @@ func (p *Poller) Cycle(ctx context.Context, dryRun bool) (*Result, error) {
 
 	if !dryRun {
 		for _, t := range titles {
-			if err := p.Herdr.SetPaneTitle(ctx, t[0], t[1]); err != nil {
-				p.Log.Warn("set pane title", "pane", t[0], "err", err)
+			if err := p.Herdr.In(t.session).SetPaneTitle(ctx, t.pane, t.text); err != nil {
+				p.Log.Warn("set pane title", "session", t.session, "pane", t.pane, "err", err)
 			}
 		}
 	}
 	for _, d := range deliveries {
 		res.Events = append(res.Events, d.event)
-		for _, a := range rules.Plan(p.Cfg, d.event, d.snap, d.paneID) {
+		for _, a := range rules.Plan(p.Cfg, d.event, d.snap, d.paneID, d.session) {
 			if !dryRun {
 				p.Log.Info("event", "kind", d.event.Kind, "pr", d.event.Key, "pane", d.paneID, "action", a.Kind)
 				p.Exec.Execute(ctx, &a, d.snap)
@@ -127,18 +161,109 @@ func (p *Poller) Cycle(ctx context.Context, dryRun bool) (*Result, error) {
 			res.Actions = append(res.Actions, a)
 		}
 	}
+	if err := p.place(ctx, res, current, dryRun); err != nil {
+		return nil, err
+	}
 	return res, nil
 }
 
+// place opens a tab for every PR of a repo with a workspace that has no pane
+// yet (the first time only: a tab the user closes is not reopened). A PR whose
+// session isn't running waits, notify-only, for a later cycle.
+func (p *Poller) place(ctx context.Context, res *Result, current *state.State, dryRun bool) error {
+	if !dryRun { // current may be stale: the cycle just saved
+		var err error
+		if current, err = p.Store.Read(); err != nil {
+			return err
+		}
+	}
+	alive := map[string]bool{}
+	for _, key := range sortedKeys(current.PRs) {
+		e := current.PRs[key]
+		proj := p.Cfg.RepoFor(repoOf(key))
+		if e.Placed || e.PaneID != "" || e.Snapshot == nil || e.Snapshot.State != "OPEN" || proj == nil || proj.Workspace == "" {
+			continue
+		}
+		h := p.Herdr.In(proj.Session)
+		up, seen := alive[proj.Session]
+		if !seen {
+			up = h.Ping(ctx) == nil
+			alive[proj.Session] = up
+		}
+		if !up {
+			continue
+		}
+		pl := Placement{Key: key, Session: proj.Session, Workspace: proj.Workspace, Cwd: proj.Cwd, Agent: proj.Agent}
+		if dryRun {
+			res.Placed = append(res.Placed, pl)
+			continue
+		}
+		pane, err := h.OpenTab(ctx, proj.Workspace, key, proj.Cwd)
+		if err != nil {
+			pl.Error = err.Error()
+			res.Placed = append(res.Placed, pl)
+			res.addErr(p.Log, "open tab for %s: %v", key, err)
+			continue // retried next cycle
+		}
+		pl.PaneID = pane
+		line := diff.StatusLine(*e.Snapshot)
+		if err := h.SetPaneTitle(ctx, pane, line); err != nil {
+			p.Log.Warn("set pane title", "pane", pane, "err", err)
+		}
+		if proj.Agent != "" {
+			if err := h.StartAgent(ctx, pane, agentName(*e.Snapshot), proj.Agent); err != nil {
+				pl.Error = err.Error()
+				res.addErr(p.Log, "start %s for %s: %v", proj.Agent, key, err)
+			}
+		}
+		res.Placed = append(res.Placed, pl)
+		p.Log.Info("opened tab", "pr", key, "session", proj.Session, "workspace", proj.Workspace, "pane", pane)
+		err = p.Store.Update(func(st *state.State) error {
+			if e, ok := st.PRs[key]; ok {
+				e.PaneID, e.Session, e.PaneTitle, e.Placed = pane, proj.Session, line, true
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// agentName is the name herdr shows for the PR's agent, e.g. "app-7". herdr
+// requires a lowercase letter first, then [a-z0-9_-], 1–32 characters.
+func agentName(s github.Snapshot) string {
+	suffix := fmt.Sprintf("-%d", s.Number)
+	var b strings.Builder
+	for _, r := range strings.ToLower(s.Repo[strings.LastIndex(s.Repo, "/")+1:]) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('-')
+		}
+	}
+	name := b.String()
+	if name == "" || name[0] < 'a' || name[0] > 'z' {
+		name = "pr-" + name
+	}
+	return strings.TrimRight(name[:min(len(name), 32-len(suffix))], "-") + suffix
+}
+
+func repoOf(key string) string {
+	repo, _, _ := strings.Cut(key, "#")
+	return repo
+}
+
 // apply diffs every fetched snapshot against the stored one and updates st.
-func (p *Poller) apply(st *state.State, discovered map[string]bool, snapshots map[string]*github.Snapshot) ([]delivery, [][2]string) {
+func (p *Poller) apply(st *state.State, discovered map[string]bool, snapshots map[string]*github.Snapshot) ([]delivery, []title) {
 	for k := range discovered {
 		if _, ok := st.PRs[k]; !ok {
 			st.PRs[k] = &state.Entry{Source: state.SourceDiscovered}
 		}
 	}
 	var deliveries []delivery
-	var titles [][2]string
+	var titles []title
 	for _, key := range sortedKeys(snapshots) {
 		snap := snapshots[key]
 		entry, ok := st.PRs[key]
@@ -151,11 +276,11 @@ func (p *Poller) apply(st *state.State, discovered map[string]bool, snapshots ma
 			continue
 		}
 		for _, ev := range diff.Diff(key, entry.Snapshot, *snap) {
-			deliveries = append(deliveries, delivery{ev, *snap, entry.PaneID})
+			deliveries = append(deliveries, delivery{ev, *snap, entry.PaneID, entry.Session})
 		}
 		if entry.PaneID != "" {
 			if line := diff.StatusLine(*snap); line != entry.PaneTitle {
-				titles = append(titles, [2]string{entry.PaneID, line})
+				titles = append(titles, title{entry.Session, entry.PaneID, line})
 				entry.PaneTitle = line
 			}
 		}
@@ -169,15 +294,26 @@ func (p *Poller) apply(st *state.State, discovered map[string]bool, snapshots ma
 	return deliveries, titles
 }
 
-// unlinkDeadPanes keeps tracking PRs whose pane is gone, but notify-only.
+// unlinkDeadPanes keeps tracking PRs whose pane is gone, but notify-only. Panes
+// of a session that isn't running are left alone: they may come back with it.
 func (p *Poller) unlinkDeadPanes(ctx context.Context) error {
 	st, err := p.Store.Read()
 	if err != nil {
 		return err
 	}
 	dead := map[string]bool{}
+	alive := map[string]bool{}
 	for k, e := range st.PRs {
-		if e.PaneID != "" && !p.Herdr.PaneExists(ctx, e.PaneID) {
+		if e.PaneID == "" {
+			continue
+		}
+		h := p.Herdr.In(e.Session)
+		up, seen := alive[e.Session]
+		if !seen {
+			up = h.Ping(ctx) == nil
+			alive[e.Session] = up
+		}
+		if up && !h.PaneExists(ctx, e.PaneID) {
 			dead[k] = true
 		}
 	}
@@ -188,7 +324,7 @@ func (p *Poller) unlinkDeadPanes(ctx context.Context) error {
 		for k := range dead {
 			if e, ok := st.PRs[k]; ok {
 				p.Log.Info("pane is gone; unlinking", "pane", e.PaneID, "pr", k)
-				e.PaneID, e.PaneTitle = "", ""
+				e.PaneID, e.PaneTitle, e.Session = "", "", ""
 			}
 		}
 		return nil

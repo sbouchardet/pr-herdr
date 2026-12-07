@@ -21,6 +21,7 @@ type Action struct {
 	Kind      string     `json:"kind"` // notify | prompt | run
 	Event     diff.Event `json:"event"`
 	PaneID    string     `json:"pane_id,omitempty"`
+	Session   string     `json:"session,omitempty"` // herdr session of PaneID
 	Text      string     `json:"text"`
 	Notifiers []string   `json:"notifiers,omitempty"` // for notify
 	Error     string     `json:"error,omitempty"`     // set by Execute on failure
@@ -32,25 +33,33 @@ func (a Action) Describe() string {
 	case config.ActionNotify:
 		return fmt.Sprintf("notify via %s: %s", strings.Join(a.Notifiers, ","), a.Text)
 	case config.ActionPrompt:
-		return fmt.Sprintf("prompt agent in %s: %s", a.PaneID, a.Text)
+		return fmt.Sprintf("prompt agent in %s: %s", a.where(), a.Text)
 	default:
-		return fmt.Sprintf("run in %s: %s", a.PaneID, a.Text)
+		return fmt.Sprintf("run in %s: %s", a.where(), a.Text)
 	}
 }
 
-// Plan returns the actions every matching rule triggers for an event. prompt/run
-// need a pane, so they're skipped for unlinked PRs; only_linked skips notify too.
-func Plan(cfg *config.Config, ev diff.Event, snap github.Snapshot, paneID string) []Action {
+func (a Action) where() string {
+	if a.Session != "" {
+		return a.Session + "/" + a.PaneID
+	}
+	return a.PaneID
+}
+
+// Plan returns the actions every matching rule (global, plus the PR's repo
+// rules) triggers for an event. prompt/run need a pane, so they're skipped for
+// unlinked PRs; only_linked skips notify too.
+func Plan(cfg *config.Config, ev diff.Event, snap github.Snapshot, paneID, session string) []Action {
 	vars := Vars(ev, snap, paneID)
 	var out []Action
-	for _, r := range cfg.Rules {
+	for _, r := range cfg.RulesFor(snap.Repo) {
 		if !r.Matches(ev.Kind) {
 			continue
 		}
 		if paneID == "" && (r.OnlyLinked || r.Action != config.ActionNotify) {
 			continue
 		}
-		a := Action{Kind: r.Action, Event: ev, PaneID: paneID, Text: Render(r.Template, ev.Summary, vars)}
+		a := Action{Kind: r.Action, Event: ev, PaneID: paneID, Session: session, Text: Render(r.Template, ev.Summary, vars)}
 		if r.Action == config.ActionNotify {
 			a.Notifiers = r.Notifiers
 			if len(a.Notifiers) == 0 {
@@ -106,12 +115,12 @@ func (x *Executor) Execute(ctx context.Context, a *Action, snap github.Snapshot)
 	case config.ActionNotify:
 		err = x.notify(ctx, a.Notifiers, a.Text, a.Event, snap, a.PaneID)
 	case config.ActionPrompt:
-		if err = x.Herdr.PromptAgent(ctx, a.PaneID, a.Text); err != nil {
+		if err = x.Herdr.In(a.Session).PromptAgent(ctx, a.PaneID, a.Text); err != nil {
 			title := fmt.Sprintf("Couldn't prompt pane %s", a.PaneID)
 			_ = x.notify(ctx, x.DefaultNotifiers, title, a.Event, snap, a.PaneID)
 		}
 	case config.ActionRun:
-		err = x.Herdr.RunInPane(ctx, a.PaneID, a.Text)
+		err = x.Herdr.In(a.Session).RunInPane(ctx, a.PaneID, a.Text)
 	}
 	if err != nil {
 		a.Error = err.Error()

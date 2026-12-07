@@ -28,28 +28,131 @@ type Client interface {
 	PromptAgent(ctx context.Context, paneID, text string) error
 	RunInPane(ctx context.Context, paneID, command string) error
 	SetPaneTitle(ctx context.Context, paneID, title string) error
+	// OpenTab opens a tab labelled label in the workspace labelled workspace
+	// (created if missing), with cwd as its directory, and returns its pane id.
+	OpenTab(ctx context.Context, workspace, label, cwd string) (paneID string, err error)
+	// StartAgent starts an agent of the given kind in a pane at a shell prompt.
+	StartAgent(ctx context.Context, paneID, name, kind string) error
+	// In returns a client for a named herdr session ("" = this client's own).
+	In(session string) Client
 }
 
 // CLI implements Client with the herdr executable.
 type CLI struct {
-	Bin string // "" = resolve with config.HerdrBin at call time
+	Bin    string // "" = resolve with config.HerdrBin at call time
+	Socket string // "" = herdr's own resolution (SocketPath)
+}
+
+// In implements Client: every call then targets that session's socket.
+func (c CLI) In(session string) Client {
+	if session == "" {
+		return c
+	}
+	return CLI{Bin: c.Bin, Socket: SessionSocket(session)}
 }
 
 func (c CLI) run(ctx context.Context, args ...string) error {
+	_, err := c.call(ctx, 30*time.Second, args...)
+	return err
+}
+
+// call runs herdr and returns the "result" of its JSON answer.
+func (c CLI) call(ctx context.Context, timeout time.Duration, args ...string) (json.RawMessage, error) {
 	bin := c.Bin
 	if bin == "" {
 		bin = config.HerdrBin()
 	}
 	if bin == "" {
-		return fmt.Errorf("herdr not found (HERDR_BIN_PATH unset and not in PATH)")
+		return nil, fmt.Errorf("herdr not found (HERDR_BIN_PATH unset and not in PATH)")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("herdr %s: %w: %s", strings.Join(args[:min(2, len(args))], " "), err, strings.TrimSpace(string(out)))
+	cmd := exec.CommandContext(ctx, bin, args...)
+	if c.Socket != "" {
+		cmd.Env = append(os.Environ(), "HERDR_SOCKET_PATH="+c.Socket)
 	}
-	return nil
+	out, err := cmd.Output()
+	name := strings.Join(args[:min(2, len(args))], " ")
+	var resp struct {
+		Result json.RawMessage `json:"result"`
+		Error  *struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	jsonErr := json.Unmarshal(out, &resp)
+	switch {
+	case jsonErr == nil && resp.Error != nil:
+		return nil, fmt.Errorf("herdr %s: %s: %s", name, resp.Error.Code, resp.Error.Message)
+	case err != nil:
+		var stderr string
+		if ee, ok := err.(*exec.ExitError); ok {
+			stderr = strings.TrimSpace(string(ee.Stderr))
+		}
+		return nil, fmt.Errorf("herdr %s: %w: %s", name, err, strings.TrimSpace(string(out)+" "+stderr))
+	}
+	return resp.Result, nil
+}
+
+// OpenTab implements Client.
+func (c CLI) OpenTab(ctx context.Context, workspace, label, cwd string) (string, error) {
+	res, err := c.call(ctx, 30*time.Second, "workspace", "list")
+	if err != nil {
+		return "", err
+	}
+	var list struct {
+		Workspaces []struct {
+			ID    string `json:"workspace_id"`
+			Label string `json:"label"`
+		} `json:"workspaces"`
+	}
+	if err := json.Unmarshal(res, &list); err != nil {
+		return "", fmt.Errorf("herdr workspace list: %w", err)
+	}
+	var created struct {
+		Tab struct {
+			ID string `json:"tab_id"`
+		} `json:"tab"`
+		RootPane struct {
+			ID string `json:"pane_id"`
+		} `json:"root_pane"`
+	}
+	withCwd := func(args ...string) []string {
+		if cwd != "" {
+			args = append(args, "--cwd", cwd)
+		}
+		return append(args, "--no-focus")
+	}
+	for _, w := range list.Workspaces {
+		if w.Label == workspace {
+			res, err := c.call(ctx, 30*time.Second, withCwd("tab", "create", "--workspace", w.ID, "--label", label)...)
+			if err != nil {
+				return "", err
+			}
+			if err := json.Unmarshal(res, &created); err != nil || created.RootPane.ID == "" {
+				return "", fmt.Errorf("herdr tab create: unexpected answer %s", res)
+			}
+			return created.RootPane.ID, nil
+		}
+	}
+	// A new workspace comes with a first tab: use it for this PR.
+	res, err = c.call(ctx, 30*time.Second, withCwd("workspace", "create", "--label", workspace)...)
+	if err != nil {
+		return "", err
+	}
+	if err := json.Unmarshal(res, &created); err != nil || created.RootPane.ID == "" {
+		return "", fmt.Errorf("herdr workspace create: unexpected answer %s", res)
+	}
+	if err := c.run(ctx, "tab", "rename", created.Tab.ID, label); err != nil {
+		return "", err
+	}
+	return created.RootPane.ID, nil
+}
+
+// StartAgent implements Client. herdr waits for the agent to be ready, hence the long timeout.
+func (c CLI) StartAgent(ctx context.Context, paneID, name, kind string) error {
+	_, err := c.call(ctx, 2*time.Minute, "agent", "start", name, "--kind", kind, "--pane", paneID, "--timeout", "90000")
+	return err
 }
 
 // PaneExists reports whether herdr knows the pane.
@@ -83,7 +186,10 @@ func (c CLI) SetPaneTitle(ctx context.Context, paneID, title string) error {
 
 // Ping checks that herdr's API socket answers.
 func (c CLI) Ping(ctx context.Context) error {
-	path := SocketPath()
+	path := c.Socket
+	if path == "" {
+		path = SocketPath()
+	}
 	d := net.Dialer{Timeout: 3 * time.Second}
 	conn, err := d.DialContext(ctx, "unix", path)
 	if err != nil {
@@ -109,15 +215,23 @@ func (c CLI) Ping(ctx context.Context) error {
 	return nil
 }
 
+// SessionSocket is the API socket of a named herdr session ("default" is the main one).
+func SessionSocket(session string) string {
+	home, _ := os.UserHomeDir()
+	base := filepath.Join(home, ".config", "herdr")
+	if session == "default" {
+		return filepath.Join(base, "herdr.sock")
+	}
+	return filepath.Join(base, "sessions", session, "herdr.sock")
+}
+
 // SocketPath follows herdr's resolution: HERDR_SOCKET_PATH, HERDR_SESSION, default.
 func SocketPath() string {
 	if p := os.Getenv("HERDR_SOCKET_PATH"); p != "" {
 		return p
 	}
-	home, _ := os.UserHomeDir()
-	base := filepath.Join(home, ".config", "herdr")
 	if s := os.Getenv("HERDR_SESSION"); s != "" {
-		return filepath.Join(base, "sessions", s, "herdr.sock")
+		return SessionSocket(s)
 	}
-	return filepath.Join(base, "herdr.sock")
+	return SessionSocket("default")
 }

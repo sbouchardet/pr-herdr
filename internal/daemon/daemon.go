@@ -98,7 +98,7 @@ func Serve(ctx context.Context, o Options) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var mu sync.Mutex
-	status := Status{PID: os.Getpid(), StartedAt: time.Now(), LogPath: o.Paths.Log()}
+	status := Status{PID: os.Getpid(), StartedAt: time.Now(), LogPath: o.Paths.Log(), Interval: o.Interval().String()}
 	cycles := make(chan cycleReq)
 
 	go func() {

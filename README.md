@@ -10,11 +10,15 @@ notification or sends a prompt to the herdr pane linked to the PR.
   periodically.
 - PRs get onto the list in two ways:
   - **Discovered**: GitHub searches (by default, open PRs you authored and PRs
-    awaiting your review). These only produce notifications.
-  - **Linked to a pane**: `pr-herdr track <url>` inside a herdr pane. Events
-    on these PRs can send a prompt to the pane's agent, and the pane title
-    shows the PR's status.
-- Rules in `config.toml` decide what to do for each event.
+    awaiting your review). With `[[repos]]` configured, only PRs of the
+    listed repos are kept, and a repo with a workspace gets a herdr tab per
+    PR, optionally with an agent started in it.
+  - **Tracked by hand**: `pr-herdr track <url>` inside a herdr pane links the
+    PR to that pane.
+- A PR linked to a pane shows its status as the pane title, and its events can
+  send a prompt to the pane's agent.
+- Rules in `config.toml` decide what to do for each event: notify, prompt the
+  agent, or run a command in the pane.
 
 ## Install for development
 
@@ -62,5 +66,96 @@ pr-herdr doctor                                      # diagnostics
 
 ## Configuration
 
-See [`config.example.toml`](config.example.toml). Daemon logs are in
-`~/.local/state/pr-herdr/daemon.log` (`pr-herdr daemon status` shows the path).
+The config lives in `$(herdr plugin config-dir pr-herdr)/config.toml`. The
+daemon re-reads it every cycle, so edits apply without a restart. Run
+`pr-herdr doctor` to check it.
+[`config.example.toml`](config.example.toml) documents every key.
+
+```toml
+[poll]
+interval_seconds = 120            # minimum 30
+
+[discover]
+queries = ["is:pr is:open author:@me", "is:pr is:open review-requested:@me"]
+
+[notify]
+notifiers = ["herdr"]             # where "notify" actions go
+
+[[rules]]                         # global: applies to every PR
+on = ["*"]                        # event kinds: `pr-herdr events`
+action = "notify"                 # notify | prompt | run
+
+[[repos]]                         # which repos are followed, and where
+repo      = "acme/app"            # or a glob: "acme/*"
+session   = "work"                # herdr session; omit for the daemon's
+workspace = "app PRs"             # one tab per PR here; omit for no tabs
+cwd       = "~/code/app"          # directory the PR's tab opens in
+agent     = "claude"              # agent started in the tab
+
+  [[repos.rules]]                 # added to the global rules for this repo
+  on = ["review.changes_requested", "review.commented"]
+  action = "prompt"
+  template = "{actor} reviewed {repo}#{number} ({url}). Address the comments."
+```
+
+- **Repos** choose which PRs are followed. Without any `[[repos]]`, every PR
+  the searches find is followed, with notifications only.
+- **Rules** map event kinds to actions. A `prompt` rule's `template` is the
+  text sent to the PR's agent. Placeholders: `{kind}` `{summary}` `{actor}`
+  `{detail}` `{key}` `{repo}` `{number}` `{title}` `{url}` `{pane}`.
+- A tab is opened once per PR. If you close it, it isn't reopened. A PR whose
+  session isn't running waits, with notifications only, until it is. Merged
+  and closed PRs keep their tab.
+
+Daemon logs are in `~/.local/state/pr-herdr/daemon.log` (`pr-herdr daemon
+status` shows the path).
+
+## Use case: an agent per PR
+
+You maintain `acme/app` and want an agent to look after each of your PRs while
+you work on something else.
+
+1. Configure the repo, with the prompts you want for each kind of event:
+
+   ```toml
+   [[rules]]
+   on = ["*"]
+   action = "notify"
+
+   [[repos]]
+   repo = "acme/app"
+   workspace = "app PRs"
+   cwd = "~/code/app"
+   agent = "claude"
+
+     [[repos.rules]]
+     on = ["review.changes_requested"]
+     action = "prompt"
+     template = "{actor} requested changes on {url}. Check out the PR branch in a worktree, address the review and push."
+
+     [[repos.rules]]
+     on = ["ci.failed"]
+     action = "prompt"
+     template = "CI failed on {url}. Find the failing job, fix it and push."
+   ```
+
+2. Preview what the daemon would do, without touching anything:
+
+   ```sh
+   pr-herdr poll --dry-run
+   # would open tab acme/app#42 in workspace "app PRs", start claude
+   ```
+
+3. Open a PR on GitHub. Within one poll interval, a tab `acme/app#42` appears
+   in the workspace "app PRs", in `~/code/app`, with Claude running and the
+   tab titled with the PR's status (`PR #42 · CI …`).
+
+4. A reviewer requests changes. You get a herdr notification, and Claude in
+   that tab receives the review prompt and starts working on it. When CI
+   fails, it gets the CI prompt. `pr-herdr list` shows every PR and its pane.
+
+5. When the PR is merged, pr-herdr stops following it. The tab stays, so you
+   can read what the agent did before closing it.
+
+pr-herdr doesn't create worktrees or check out branches. Say in your prompts
+how the agent should get the PR's code, as in the example above.

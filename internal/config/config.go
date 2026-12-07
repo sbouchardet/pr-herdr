@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,7 +37,8 @@ var DefaultQueries = []string{
 // DefaultNotifiers is used when [notify] notifiers is not set.
 var DefaultNotifiers = []string{"herdr"}
 
-// DefaultRules apply only when config.toml defines no [[rules]].
+// DefaultRules apply only when config.toml defines no rules at all (neither
+// [[rules]] nor [[repos.rules]]).
 var DefaultRules = []Rule{
 	{On: []string{"*"}, Action: ActionNotify},
 	{
@@ -97,13 +99,31 @@ func (s *StringList) UnmarshalTOML(v any) error {
 	return nil
 }
 
+// Repo configures the PRs of one repo, or of every repo a glob matches: where
+// their panes go and which extra rules apply to them.
+type Repo struct {
+	Repo      string `toml:"repo"`      // "owner/repo" or a glob such as "owner/*"
+	Session   string `toml:"session"`   // herdr session; "" = the one the daemon runs in
+	Workspace string `toml:"workspace"` // workspace label; "" = no automatic pane
+	Cwd       string `toml:"cwd"`       // directory the PR's tab opens in
+	Agent     string `toml:"agent"`     // agent kind started in the PR's pane (herdr agent start --kind)
+	Rules     []Rule `toml:"rules"`     // added to the global rules for this repo's PRs
+}
+
+// Matches reports whether the entry covers a repo ("owner/repo", case-insensitive).
+func (p Repo) Matches(repo string) bool {
+	ok, _ := path.Match(strings.ToLower(p.Repo), strings.ToLower(repo))
+	return ok
+}
+
 // Config is the effective configuration.
 type Config struct {
 	Interval  time.Duration
 	Discover  bool
 	Queries   []string
 	Notifiers []string
-	Rules     []Rule
+	Rules     []Rule // global: apply to every PR
+	Repos     []Repo
 	GitHubAPI string
 
 	Token       string
@@ -126,6 +146,41 @@ type fileConfig struct {
 		API string `toml:"api"`
 	} `toml:"github"`
 	Rules []Rule `toml:"rules"`
+	Repos []Repo `toml:"repos"`
+}
+
+// RepoFor returns the first [[repos]] entry matching repo, or nil.
+func (c *Config) RepoFor(repo string) *Repo {
+	for i := range c.Repos {
+		if c.Repos[i].Matches(repo) {
+			return &c.Repos[i]
+		}
+	}
+	return nil
+}
+
+// Follows reports whether PRs of repo are followed: every repo when [[repos]]
+// is empty, otherwise only the repos it lists.
+func (c *Config) Follows(repo string) bool {
+	return len(c.Repos) == 0 || c.RepoFor(repo) != nil
+}
+
+// AllRules returns the global rules and every [[repos]] entry's rules.
+func (c *Config) AllRules() []Rule {
+	out := append([]Rule{}, c.Rules...)
+	for _, p := range c.Repos {
+		out = append(out, p.Rules...)
+	}
+	return out
+}
+
+// RulesFor returns the global rules plus those of the repo's [[repos]] entry.
+func (c *Config) RulesFor(repo string) []Rule {
+	p := c.RepoFor(repo)
+	if p == nil || len(p.Rules) == 0 {
+		return c.Rules
+	}
+	return append(append([]Rule{}, c.Rules...), p.Rules...)
 }
 
 // Parse parses config.toml content (strict: unknown keys are errors).
@@ -162,24 +217,63 @@ func Parse(data string) (*Config, error) {
 	if fc.Notify.Notifiers != nil {
 		cfg.Notifiers = fc.Notify.Notifiers
 	}
-	if fc.Rules != nil {
+	anyRepoRules := false
+	for i := range fc.Repos {
+		p := &fc.Repos[i]
+		where := fmt.Sprintf("repo %d", i+1)
+		if p.Repo == "" {
+			return nil, fmt.Errorf("%s: repo is required", where)
+		}
+		where = fmt.Sprintf("repo %q", p.Repo)
+		if _, err := path.Match(p.Repo, ""); err != nil {
+			return nil, fmt.Errorf("%s: bad repo pattern: %w", where, err)
+		}
+		if p.Agent != "" && p.Workspace == "" {
+			return nil, fmt.Errorf("%s: agent needs workspace (the agent runs in the PR's pane)", where)
+		}
+		if p.Session == "default" {
+			p.Session = ""
+		}
+		p.Cwd = expandHome(p.Cwd)
+		if err := normalizeRules(p.Rules, where+" rule"); err != nil {
+			return nil, err
+		}
+		anyRepoRules = anyRepoRules || len(p.Rules) > 0
+	}
+	cfg.Repos = fc.Repos
+	if fc.Rules != nil || anyRepoRules {
 		cfg.Rules = fc.Rules
 	}
-	for i, r := range cfg.Rules {
-		if r.Action == "" {
-			cfg.Rules[i].Action = ActionNotify
-		}
-		if len(r.On) == 0 {
-			cfg.Rules[i].On = []string{"*"}
-		}
-		if !slices.Contains([]string{ActionNotify, ActionPrompt, ActionRun}, cfg.Rules[i].Action) {
-			return nil, fmt.Errorf("rule %d: unknown action %q (notify, prompt or run)", i+1, r.Action)
-		}
-		if r.Action == ActionRun && r.Template == "" {
-			return nil, fmt.Errorf("rule %d: action \"run\" needs a template (the command)", i+1)
-		}
+	if err := normalizeRules(cfg.Rules, "rule"); err != nil {
+		return nil, err
 	}
 	return cfg, nil
+}
+
+func normalizeRules(rules []Rule, what string) error {
+	for i, r := range rules {
+		if r.Action == "" {
+			rules[i].Action = ActionNotify
+		}
+		if len(r.On) == 0 {
+			rules[i].On = []string{"*"}
+		}
+		if !slices.Contains([]string{ActionNotify, ActionPrompt, ActionRun}, rules[i].Action) {
+			return fmt.Errorf("%s %d: unknown action %q (notify, prompt or run)", what, i+1, r.Action)
+		}
+		if r.Action == ActionRun && r.Template == "" {
+			return fmt.Errorf("%s %d: action \"run\" needs a template (the command)", what, i+1)
+		}
+	}
+	return nil
+}
+
+func expandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, p[1:])
+	}
+	return p
 }
 
 // Load reads config.toml from the config dir and resolves the GitHub token.

@@ -1,12 +1,14 @@
 # Copy to "$(herdr plugin config-dir pr-herdr)/config.toml".
 # GitHub auth comes from the GitHub CLI (`gh auth token`). To override it, set
 # GITHUB_TOKEN in the environment or in .env in this same directory.
+# The daemon re-reads this file every cycle: no restart needed after editing.
 
 [poll]
 interval_seconds = 120   # minimum 30
 
 [discover]
-# Auto-track PRs from these GitHub searches (notify-only until linked to a pane).
+# GitHub searches that find your PRs. With [[repos]] configured, only PRs
+# of the listed repos are kept.
 enabled = true
 queries = [
   "is:pr is:open author:@me",
@@ -23,26 +25,58 @@ notifiers = ["herdr"]
 # Actions:
 #   notify  send through the notifiers (works for any PR); a rule may set its
 #           own `notifiers = [...]` to override [notify]
-#   prompt  `herdr agent prompt` to the agent in the linked pane
-#   run     `herdr pane run` the template as a shell command in the linked pane
+#   prompt  `herdr agent prompt`: the template is sent to the agent in the PR's pane
+#   run     `herdr pane run` the template as a shell command in the PR's pane
 #           (template required)
-# prompt/run are skipped for PRs without a linked pane. only_linked = true skips
-# unlinked PRs for notify too.
+# prompt/run are skipped for PRs without a pane. only_linked = true skips them
+# for notify too.
 # Template placeholders: {kind} {summary} {actor} {detail} {key} {repo} {number}
 # {title} {url} {pane}
-# Without any [[rules]], built-in defaults apply (notify all; prompt on
-# review.changes_requested and ci.failed).
+# Global [[rules]] apply to every PR. A repo's [[repos.rules]] are added
+# to them for that repo's PRs. Without any rule at all, built-in defaults
+# apply (notify all; prompt on review.changes_requested and ci.failed).
 
 [[rules]]
 on = ["*"]
 action = "notify"
 
-[[rules]]
-on = ["review.changes_requested", "review.commented"]
-action = "prompt"
-template = "{actor} reviewed PR {repo}#{number} ({url}). Read the review comments and address them."
+# Repos: which repos are followed, and where their PRs' panes go.
+#   repo       "owner/repo" or a glob such as "owner/*" (required); the first
+#              matching entry wins
+#   session    herdr session (`herdr session list`); omit for the session the
+#              daemon runs in
+#   workspace  workspace label (created if missing). When set, every new PR of
+#              the repo gets its own tab there, linked to it. Omit it to
+#              only get notifications and the repo's rules.
+#   cwd        directory the PR's tab opens in (e.g. your clone of the repo)
+#   agent      agent started in the tab (`herdr agent start --kind`: claude,
+#              codex, opencode, gemini, …); needs workspace
+# A tab is opened once per PR: if you close it, it isn't reopened. A PR whose
+# session isn't running waits (notify-only) until it is. Merged or closed PRs
+# keep their tab.
 
-[[rules]]
-on = ["ci.failed"]
-action = "prompt"
-template = "CI failed on PR {repo}#{number} ({url}). Check the failing jobs and fix them."
+[[repos]]
+repo = "acme/app"
+session = "work"
+workspace = "app PRs"
+cwd = "~/code/app"
+agent = "claude"
+
+  [[repos.rules]]
+  on = ["review.changes_requested", "review.commented"]
+  action = "prompt"
+  template = "{actor} reviewed PR {repo}#{number} ({url}). Read the review comments and address them."
+
+  [[repos.rules]]
+  on = ["ci.failed"]
+  action = "prompt"
+  template = "CI failed on PR {repo}#{number} ({url}). Check the failing jobs and fix them."
+
+  [[repos.rules]]
+  on = ["comment.added"]
+  action = "prompt"
+  template = "There is a new comment on PR {repo}#{number} ({url}). Read it and answer or act on it."
+
+# Notifications only for every repo of an organization.
+[[repos]]
+repo = "acme/*"

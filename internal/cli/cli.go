@@ -99,7 +99,7 @@ func (e *env) newPoller(ctx context.Context, log *slog.Logger) (*poller.Poller, 
 		return nil, err
 	}
 	names := append([]string{}, cfg.Notifiers...)
-	for _, r := range cfg.Rules {
+	for _, r := range cfg.AllRules() {
 		names = append(names, r.Notifiers...)
 	}
 	notifiers, err := notify.Build(names, notify.Deps{Herdr: e.herdr})

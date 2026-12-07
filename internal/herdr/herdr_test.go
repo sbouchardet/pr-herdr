@@ -67,3 +67,86 @@ func TestSocketPath(t *testing.T) {
 		t.Fatalf("got %s", p)
 	}
 }
+
+// fakeHerdrBin is a herdr executable that logs "$HERDR_SOCKET_PATH|args" and
+// answers like herdr 0.9.5 for the commands OpenTab uses.
+func fakeHerdrBin(t *testing.T, workspaces string) (bin, log string) {
+	t.Helper()
+	dir := t.TempDir()
+	log = filepath.Join(dir, "calls")
+	bin = filepath.Join(dir, "herdr")
+	script := `#!/bin/sh
+echo "$HERDR_SOCKET_PATH|$*" >> ` + log + `
+case "$1 $2" in
+"workspace list") echo '{"id":"x","result":{"type":"workspace_list","workspaces":` + workspaces + `}}' ;;
+"tab create") echo '{"id":"x","result":{"type":"tab_created","tab":{"tab_id":"w1:t2"},"root_pane":{"pane_id":"w1:p5"}}}' ;;
+"workspace create") echo '{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w2"},"tab":{"tab_id":"w2:t1"},"root_pane":{"pane_id":"w2:p1"}}}' ;;
+"tab rename") echo '{"id":"x","result":{"type":"tab_renamed"}}' ;;
+"agent start") echo '{"id":"x","error":{"code":"agent_start_timeout","message":"not ready"}}'; exit 1 ;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return bin, log
+}
+
+func readCalls(t *testing.T, log string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(raw)), "\n")
+}
+
+func TestOpenTabInExistingWorkspace(t *testing.T) {
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	bin, log := fakeHerdrBin(t, `[{"workspace_id":"w1","label":"app PRs"}]`)
+	pane, err := CLI{Bin: bin}.In("work").OpenTab(context.Background(), "app PRs", "acme/app#7", "/src")
+	if err != nil || pane != "w1:p5" {
+		t.Fatalf("got %q, %v", pane, err)
+	}
+	sock := SessionSocket("work")
+	want := []string{
+		sock + "|workspace list",
+		sock + "|tab create --workspace w1 --label acme/app#7 --cwd /src --no-focus",
+	}
+	if got := readCalls(t, log); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("calls\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestOpenTabCreatesWorkspace(t *testing.T) {
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	bin, log := fakeHerdrBin(t, `[]`)
+	pane, err := CLI{Bin: bin}.OpenTab(context.Background(), "app PRs", "acme/app#7", "")
+	if err != nil || pane != "w2:p1" {
+		t.Fatalf("got %q, %v", pane, err)
+	}
+	want := []string{
+		"|workspace list",
+		"|workspace create --label app PRs --no-focus",
+		"|tab rename w2:t1 acme/app#7",
+	}
+	if got := readCalls(t, log); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("calls\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestHerdrErrorAnswer(t *testing.T) {
+	bin, _ := fakeHerdrBin(t, `[]`)
+	err := CLI{Bin: bin}.StartAgent(context.Background(), "w1:p1", "app#7", "claude")
+	if err == nil || !strings.Contains(err.Error(), "agent_start_timeout: not ready") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestSessionSocket(t *testing.T) {
+	if !strings.HasSuffix(SessionSocket("default"), filepath.Join("herdr", "herdr.sock")) {
+		t.Error(SessionSocket("default"))
+	}
+	if c, ok := (CLI{}).In("").(CLI); !ok || c.Socket != "" {
+		t.Error(`In("") must keep the client's own socket`)
+	}
+}

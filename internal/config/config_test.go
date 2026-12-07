@@ -120,3 +120,49 @@ func TestLoadReportsPath(t *testing.T) {
 		t.Fatalf("error should name the file: %v", err)
 	}
 }
+
+func TestRepos(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	cfg, err := Parse(`
+[[repos]]
+repo = "acme/*"
+session = "default"
+workspace = "acme"
+cwd = "~/src"
+
+  [[repos.rules]]
+  on = "ci.failed"
+  action = "prompt"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.RepoFor("ACME/App")
+	if p == nil || p.Session != "" || p.Cwd != filepath.Join(home, "src") {
+		t.Fatalf("repo %+v", p)
+	}
+	if cfg.Follows("other/x") || !cfg.Follows("acme/x") {
+		t.Error("Follows wrong")
+	}
+	// Repo rules exist, so the built-in default rules don't apply.
+	if len(cfg.Rules) != 0 || len(cfg.RulesFor("acme/x")) != 1 || len(cfg.RulesFor("other/x")) != 0 {
+		t.Errorf("rules: global %d, acme %d", len(cfg.Rules), len(cfg.RulesFor("acme/x")))
+	}
+	if noRepos, _ := Parse(""); !noRepos.Follows("any/repo") {
+		t.Error("without repos every repo is followed")
+	}
+}
+
+func TestInvalidRepos(t *testing.T) {
+	for name, data := range map[string]string{
+		"no repo":            "[[repos]]\nworkspace = \"w\"\n",
+		"agent no workspace": "[[repos]]\nrepo = \"a/b\"\nagent = \"claude\"\n",
+		"bad repo rule":      "[[repos]]\nrepo = \"a/b\"\n[[repos.rules]]\naction = \"run\"\n",
+		"bad pattern":        "[[repos]]\nrepo = \"a/[\"\n",
+		"unknown key":        "[[repos]]\nrepo = \"a/b\"\ncheckout = \"x\"\n",
+	} {
+		if _, err := Parse(data); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}

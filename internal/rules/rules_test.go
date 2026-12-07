@@ -59,7 +59,7 @@ func kinds(as []Action) []string {
 }
 
 func TestPlanLinked(t *testing.T) {
-	as := Plan(cfg(t, ruleSet), ev, snap, "w1:p1")
+	as := Plan(cfg(t, ruleSet), ev, snap, "w1:p1", "")
 	if !slices.Equal(kinds(as), []string{"notify", "prompt", "notify"}) {
 		t.Fatalf("got %v", kinds(as))
 	}
@@ -72,7 +72,7 @@ func TestPlanLinked(t *testing.T) {
 }
 
 func TestPlanUnlinkedSkipsPaneActions(t *testing.T) {
-	as := Plan(cfg(t, ruleSet), ev, snap, "")
+	as := Plan(cfg(t, ruleSet), ev, snap, "", "")
 	if !slices.Equal(kinds(as), []string{"notify"}) || as[0].Notifiers[0] != "custom" {
 		t.Fatalf("got %+v", as)
 	}

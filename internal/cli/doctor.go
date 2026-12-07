@@ -50,6 +50,12 @@ func doctorCmd(e *env) *cobra.Command {
 			check("herdr bin", binErr, bin)
 			check("herdr", e.herdr.Ping(ctx), "answering on "+herdr.SocketPath())
 
+			if cfg != nil {
+				for _, p := range cfg.Repos {
+					check("repo", repoCheck(p), repoDetail(ctx, e.herdr, p))
+				}
+			}
+
 			st, err := daemon.Client{Paths: e.paths}.Status(ctx)
 			detail := ""
 			if st != nil {
@@ -75,7 +81,7 @@ func configDetail(cfg *config.Config) string {
 	if _, err := os.Stat(cfg.Path); err == nil {
 		src = cfg.Path
 	}
-	return fmt.Sprintf("%s, %d rule(s), poll every %s", src, len(cfg.Rules), cfg.Interval)
+	return fmt.Sprintf("%s, %d rule(s), %d repo(s), poll every %s", src, len(cfg.AllRules()), len(cfg.Repos), cfg.Interval)
 }
 
 func allNotifiers(cfg *config.Config) []string {
@@ -90,7 +96,7 @@ func allNotifiers(cfg *config.Config) []string {
 		}
 	}
 	add(cfg.Notifiers)
-	for _, r := range cfg.Rules {
+	for _, r := range cfg.AllRules() {
 		add(r.Notifiers)
 	}
 	return out
@@ -102,4 +108,31 @@ func githubLogin(ctx context.Context, cfg *config.Config) (string, error) {
 		return "", err
 	}
 	return gh.Viewer(ctx)
+}
+
+// repoCheck fails only on what config can fix: a cwd that isn't a directory.
+// A session that isn't running is normal (its tabs wait for it).
+func repoCheck(p config.Repo) error {
+	if p.Cwd == "" {
+		return nil
+	}
+	if fi, err := os.Stat(p.Cwd); err != nil || !fi.IsDir() {
+		return fmt.Errorf("%s: cwd %s is not a directory", p.Repo, p.Cwd)
+	}
+	return nil
+}
+
+func repoDetail(ctx context.Context, h herdr.Client, p config.Repo) string {
+	if p.Workspace == "" {
+		return p.Repo + ": notifications and rules only (no workspace)"
+	}
+	session := p.Session
+	if session == "" {
+		session = "daemon's session"
+	}
+	state := "running"
+	if h.In(p.Session).Ping(ctx) != nil {
+		state = "not running; tabs wait for it"
+	}
+	return fmt.Sprintf("%s → workspace %q in %s (%s)", p.Repo, p.Workspace, session, state)
 }

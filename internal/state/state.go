@@ -28,6 +28,10 @@ type Entry struct {
 	Source    string           `json:"source"`
 	Snapshot  *github.Snapshot `json:"snapshot"`
 	PaneTitle string           `json:"pane_title,omitempty"` // last title pushed to the pane
+	Session   string           `json:"session,omitempty"`    // herdr session of the pane; "" = the daemon's
+	// Placed: the PR's pane question is settled (pr-herdr opened a tab for it, or
+	// it was tracked by hand), so no tab is opened for it automatically again.
+	Placed bool `json:"placed,omitempty"`
 }
 
 // State is the content of state.json.

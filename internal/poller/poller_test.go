@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -156,5 +157,211 @@ func TestDeadPaneIsUnlinked(t *testing.T) {
 	st, _ := p.Store.Read()
 	if st.PRs["acme/app#7"].PaneID != "" {
 		t.Fatal("dead pane not unlinked")
+	}
+}
+
+const reposConfig = `
+[[rules]]
+on = "*"
+action = "notify"
+
+[[repos]]
+repo = "acme/app"
+session = "work"
+workspace = "app PRs"
+cwd = "/src/app"
+agent = "claude"
+
+  [[repos.rules]]
+  on = "ci.failed"
+  action = "prompt"
+  template = "fix CI on {repo}#{number}"
+
+[[repos]]
+repo = "acme/lib"
+`
+
+func withConfig(t *testing.T, p *Poller, data string) {
+	t.Helper()
+	cfg, err := config.Parse(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Cfg = cfg
+}
+
+func TestReposFilterDiscovery(t *testing.T) {
+	p, gh, _ := setup(t)
+	withConfig(t, p, reposConfig)
+	gh.search = []string{"acme/app#7", "acme/lib#1", "other/repo#3"}
+	for _, k := range gh.search {
+		gh.prs[k] = snap(nil)
+	}
+	if _, err := p.Cycle(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := p.Store.Read()
+	if _, ok := st.PRs["other/repo#3"]; ok || len(st.PRs) != 2 {
+		t.Fatalf("tracked %v; want only the repos' PRs", sortedKeys(st.PRs))
+	}
+}
+
+func TestRepoPRGetsATabOnce(t *testing.T) {
+	p, gh, h := setup(t)
+	withConfig(t, p, reposConfig)
+	ctx := context.Background()
+	gh.search = []string{"acme/app#7", "acme/lib#1"}
+	gh.prs["acme/app#7"] = snap(nil)
+	gh.prs["acme/lib#1"] = snap(func(s *github.Snapshot) { s.Repo, s.Number = "acme/lib", 1 })
+
+	res, err := p.Cycle(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"open@work | app PRs | acme/app#7 | /src/app",
+		"title@work | t1:p1 | PR #7 · CI …",
+		"agent@work | t1:p1 | app-7 | claude",
+	}
+	if got := h.Recorded(); !slices.Equal(got, want) {
+		t.Fatalf("calls\n got %q\nwant %q", got, want)
+	}
+	if len(res.Placed) != 1 || res.Placed[0].PaneID != "t1:p1" {
+		t.Fatalf("placed %+v", res.Placed)
+	}
+	st, _ := p.Store.Read()
+	if e := st.PRs["acme/app#7"]; e.PaneID != "t1:p1" || e.Session != "work" || !e.Placed {
+		t.Fatalf("entry %+v", e)
+	}
+	if st.PRs["acme/lib#1"].PaneID != "" {
+		t.Fatal("repo without workspace got a pane")
+	}
+
+	// The repo rule prompts the agent in that session's pane.
+	gh.prs["acme/app#7"] = snap(func(s *github.Snapshot) { s.CI = "FAILURE" })
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(h.Recorded(), "prompt@work | t1:p1 | fix CI on acme/app#7") {
+		t.Fatalf("no repo prompt: %v", h.Recorded())
+	}
+	if calls(h, "prompt | ") != 0 {
+		t.Fatalf("lib or global rules prompted: %v", h.Recorded())
+	}
+
+	// The user closes the tab: unlinked, and not reopened.
+	h.Panes = map[string]bool{}
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if calls(h, "open") != 1 {
+		t.Fatalf("tab reopened: %v", h.Recorded())
+	}
+	st, _ = p.Store.Read()
+	if e := st.PRs["acme/app#7"]; e.PaneID != "" || !e.Placed {
+		t.Fatalf("entry after close %+v", e)
+	}
+}
+
+func TestTabWaitsForItsSession(t *testing.T) {
+	p, gh, h := setup(t)
+	withConfig(t, p, reposConfig)
+	h.DeadSessions = map[string]bool{"work": true}
+	gh.search = []string{"acme/app#7"}
+	gh.prs["acme/app#7"] = snap(nil)
+	ctx := context.Background()
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if calls(h, "open") != 0 {
+		t.Fatalf("opened a tab in a dead session: %v", h.Recorded())
+	}
+	h.DeadSessions = nil
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if calls(h, "open@work") != 1 {
+		t.Fatalf("tab not opened once the session is up: %v", h.Recorded())
+	}
+	// Session goes down again: the pane is kept, not unlinked.
+	h.DeadSessions = map[string]bool{"work": true}
+	h.Panes = map[string]bool{}
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := p.Store.Read()
+	if st.PRs["acme/app#7"].PaneID == "" {
+		t.Fatal("pane unlinked while its session was down")
+	}
+}
+
+func TestFailedTabIsRetried(t *testing.T) {
+	p, gh, h := setup(t)
+	withConfig(t, p, reposConfig)
+	h.FailOpen = true
+	gh.search = []string{"acme/app#7"}
+	gh.prs["acme/app#7"] = snap(nil)
+	ctx := context.Background()
+	res, err := p.Cycle(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Errors) != 1 || res.Placed[0].Error == "" {
+		t.Fatalf("failure not reported: %+v", res)
+	}
+	h.FailOpen = false
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if calls(h, "open@work") != 2 || calls(h, "agent@work") != 1 {
+		t.Fatalf("not retried: %v", h.Recorded())
+	}
+}
+
+func TestDryRunPlansTabs(t *testing.T) {
+	p, gh, h := setup(t)
+	withConfig(t, p, reposConfig)
+	gh.search = []string{"acme/app#7"}
+	gh.prs["acme/app#7"] = snap(nil)
+	res, err := p.Cycle(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Placed) != 1 || res.Placed[0].PaneID != "" || res.Placed[0].Workspace != "app PRs" {
+		t.Fatalf("placed %+v", res.Placed)
+	}
+	if calls(h, "open") != 0 {
+		t.Fatalf("dry run opened a tab: %v", h.Recorded())
+	}
+}
+
+func TestManuallyTrackedPRGetsNoTab(t *testing.T) {
+	p, gh, h := setup(t)
+	withConfig(t, p, reposConfig)
+	_ = p.Store.Update(func(st *state.State) error {
+		st.PRs["acme/app#7"] = &state.Entry{Source: state.SourceManual, Placed: true}
+		return nil
+	})
+	gh.prs["acme/app#7"] = snap(nil)
+	if _, err := p.Cycle(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if calls(h, "open") != 0 {
+		t.Fatalf("opened a tab for a --no-pane PR: %v", h.Recorded())
+	}
+}
+
+func TestAgentName(t *testing.T) {
+	valid := regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	for repo, want := range map[string]string{
+		"acme/app":                        "app-7",
+		"Acme/My.App":                     "my-app-7",
+		"acme/1lib":                       "pr-1lib-7",
+		"acme/" + strings.Repeat("x", 40): strings.Repeat("x", 30) + "-7",
+	} {
+		got := agentName(github.Snapshot{Repo: repo, Number: 7})
+		if got != want || !valid.MatchString(got) {
+			t.Errorf("agentName(%s) = %q, want %q", repo, got, want)
+		}
 	}
 }

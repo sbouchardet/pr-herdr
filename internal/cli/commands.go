@@ -41,10 +41,14 @@ func trackCmd(e *env) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			var session string
 			if !noPane && pane == "" {
 				pane = os.Getenv("HERDR_PANE_ID")
 				if pane == "" {
 					return errors.New("not inside a herdr pane: pass --pane ID or --no-pane")
+				}
+				if s := os.Getenv("HERDR_SESSION"); s != "default" {
+					session = s
 				}
 			}
 			if err := e.requireDaemon(ctx); err != nil {
@@ -72,6 +76,8 @@ func trackCmd(e *env) *cobra.Command {
 				}
 				entry.Source = state.SourceManual
 				entry.PaneID = pane
+				entry.Session = session
+				entry.Placed = true // tracked by hand: never open a tab for it
 				entry.PaneTitle = ""
 				if pane != "" {
 					entry.PaneTitle = diff.StatusLine(*snap)
@@ -82,7 +88,7 @@ func trackCmd(e *env) *cobra.Command {
 				return err
 			}
 			if pane != "" {
-				if err := e.herdr.SetPaneTitle(ctx, pane, diff.StatusLine(*snap)); err != nil {
+				if err := e.herdr.In(session).SetPaneTitle(ctx, pane, diff.StatusLine(*snap)); err != nil {
 					fmt.Fprintln(cmd.ErrOrStderr(), "warning: could not set the pane title:", err)
 				}
 				fmt.Fprintf(e.stdout, "tracking %s in pane %s (%s)\n", key, pane, diff.StatusLine(*snap))
@@ -183,7 +189,11 @@ func listCmd(e *env) *cobra.Command {
 				if entry.Snapshot != nil {
 					status = diff.StatusLine(*entry.Snapshot)
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", k, orDash(entry.PaneID), entry.Source, status)
+				pane := entry.PaneID
+				if pane != "" && entry.Session != "" {
+					pane = entry.Session + "/" + pane
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", k, orDash(pane), entry.Source, status)
 			}
 			return tw.Flush()
 		},
@@ -252,6 +262,20 @@ func printResult(e *env, res *poller.Result) {
 			}
 			fmt.Fprintln(w, line)
 		}
+	}
+	if len(res.Placed) > 0 {
+		fmt.Fprintln(w)
+	}
+	for _, pl := range res.Placed {
+		prefix := "→"
+		if res.DryRun {
+			prefix = "would"
+		}
+		line := fmt.Sprintf("%s %s", prefix, pl.Describe())
+		if pl.Error != "" {
+			line += "  [failed: " + pl.Error + "]"
+		}
+		fmt.Fprintln(w, line)
 	}
 	for _, err := range res.Errors {
 		fmt.Fprintln(w, "error:", err)
@@ -342,7 +366,10 @@ func serveCmd(e *env) *cobra.Command {
 			log := slog.New(slog.NewTextHandler(os.Stderr, nil)) // stderr is daemon.log
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGINT)
 			defer stop()
-			var interval = 120 * time.Second
+			interval := 120 * time.Second
+			if cfg, err := config.Load(ctx); err == nil { // so status is right before the first cycle
+				interval = cfg.Interval
+			}
 			err := daemon.Serve(ctx, daemon.Options{
 				Paths:    e.paths,
 				Log:      log,

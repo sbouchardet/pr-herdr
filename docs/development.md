@@ -31,7 +31,9 @@ the GitHub API:
 
 - `main.json`: changes need a pull request with the code owner's approval
   (`.github/CODEOWNERS`) and a passing `check` job (`.github/workflows/ci.yml`:
-  lint, tests, shellcheck). No force pushes or branch deletion. Repository
+  lint, tests, shellcheck). Pull requests are squash-merged (the only merge
+  method the repository allows); the commit takes the PR's title and
+  description. No force pushes or branch deletion. Repository
   admins (only the owner) may merge their own pull requests without approval,
   but can't push directly.
 - `release-tags.json`: only repository admins create, move or delete `v*` tags,

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/pr-herdr-header.png" alt="Pixel art of a herd of goats, each one a pull request with a numbered ear tag: one with review comments, one with passing CI, one asleep and one stuck on a rock with a conflict" width="100%">
+</p>
+
 # pr-herdr
 
 A [herdr](https://herdr.dev) plugin that watches your GitHub PRs and reacts to

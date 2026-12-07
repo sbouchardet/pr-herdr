@@ -7,9 +7,12 @@
 **Stop babysitting your pull requests. pr-herdr watches them and hands every
 review, comment and CI failure to the agent working on the PR.**
 
-A [herdr](https://herdr.dev) plugin that watches your GitHub PRs and reacts to
-changes (reviews, comments, CI, conflicts, merges). It either sends a
-notification or sends a prompt to the herdr pane linked to the PR.
+pr-herdr tracks the pull requests you care about, the ones you opened and the
+ones others want you to review, and lets you configure how agents react to
+them. A review, a comment or a failing CI run becomes a notification, or a
+prompt to the agent in the PR's [herdr](https://herdr.dev) pane, so each round
+of feedback is picked up right away instead of whenever someone next checks
+GitHub. Faster iterations, without watching the PR page.
 
 ## How it works
 
@@ -29,20 +32,33 @@ notification or sends a prompt to the herdr pane linked to the PR.
 
 ## Install
 
+pr-herdr has two parts, and you install both:
+
+1. **The CLI**, `pr-herdr`: it runs the daemon that polls GitHub and reacts to
+   PR changes, and the commands you use in your panes.
+2. **The herdr plugin**: it starts the daemon whenever herdr starts, and adds
+   pr-herdr actions to herdr.
+
 Requires herdr ≥ 0.9.5 on Linux or macOS, and the
 [GitHub CLI](https://cli.github.com) logged in (`gh auth login`): pr-herdr
 reads GitHub with `gh auth token`.
 
 ### 1. CLI
 
-`install.sh` downloads the latest release for your system (Linux or macOS,
-amd64 or arm64), checks its SHA-256 and installs the `pr-herdr` binary in
-`~/.local/bin`. While the repository is private, it downloads through the
-[GitHub CLI](https://cli.github.com), so run `gh auth login` first.
+Run:
 
 ```sh
 gh api repos/sbouchardet/pr-herdr/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
 ```
+
+That's it: the `pr-herdr` binary is now in `~/.local/bin`.
+
+<details>
+<summary>Options, updating and uninstalling</summary>
+
+`install.sh` downloads the latest release for your system (Linux or macOS,
+amd64 or arm64) and checks its SHA-256. While the repository is private, it
+downloads through the GitHub CLI.
 
 Options, as environment variables (put them before `sh`):
 
@@ -57,6 +73,8 @@ daemon, unregisters the plugin from herdr, and deletes the binary, the state
 (`~/.local/state/pr-herdr`, `~/.local/state/herdr/plugins/pr-herdr`) and the
 config (`$(herdr plugin config-dir pr-herdr)`, including `.env`). Tabs
 pr-herdr opened in herdr are left as they are.
+
+</details>
 
 ### 2. Plugin
 
@@ -77,31 +95,22 @@ To work on pr-herdr itself, see [`docs/development.md`](docs/development.md).
 
 herdr starts the daemon (to start it by hand: `pr-herdr daemon start`).
 
-```sh
-pr-herdr track https://github.com/acme/app/pull/7   # link to the current pane
-pr-herdr track acme/app#7 --pane w1:p2               # link to another pane
-pr-herdr track acme/app#7 --no-pane                  # notifications only
-pr-herdr list                                        # PRs across all panes
-pr-herdr untrack acme/app#7                          # or: untrack --pane w1:p2
-pr-herdr poll                                        # immediate cycle (via the daemon)
-pr-herdr poll --dry-run                              # show what would happen, run nothing
-pr-herdr daemon start | stop | status
-pr-herdr events                                      # event kinds for rules
-pr-herdr doctor                                      # diagnostics
-```
-
 | Command | What it does | Without the daemon |
 |---|---|---|
-| `track <pr>` | Tracks an open PR (URL or `owner/repo#N`) and links it to a pane: the current one (`$HERDR_PANE_ID`), `--pane ID`, or none with `--no-pane`. A pane can track several PRs. Refuses merged or closed PRs. | fails |
-| `untrack [<pr>]` | Stops tracking a PR, or with `--pane ID` (default: the current pane) every PR of that pane. | works |
-| `list [--json]` | Every tracked PR, its pane and status. | works |
-| `poll` | Asks the daemon for a cycle now and prints its events and actions. | only warns |
-| `poll --dry-run` | Runs a cycle here and prints what would happen; runs no action and saves nothing. | works |
-| `daemon start` | Starts the daemon in the background; a no-op if it's running. Needs herdr running. | — |
-| `daemon stop`, `daemon status` | Stops it; shows whether it runs (exit code 1 if not), its last cycle and log. | — |
-| `events` | The event kinds rules can match. | works |
-| `doctor` | Checks config, GitHub auth, herdr, repos and the daemon. | works |
-| `version` | Prints the version. | works |
+| `pr-herdr track <pr>` | Tracks an open PR (`https://github.com/acme/app/pull/7` or `acme/app#7`) and links it to the current pane. A pane can track several PRs. Refuses merged or closed PRs. | fails |
+| `pr-herdr track <pr> --pane w1:p2` | Same, linked to another pane. | fails |
+| `pr-herdr track <pr> --no-pane` | Same, with notifications only. | fails |
+| `pr-herdr untrack <pr>` | Stops tracking a PR. | works |
+| `pr-herdr untrack --pane w1:p2` | Stops tracking every PR of a pane (default: the current one). | works |
+| `pr-herdr list [--json]` | Every tracked PR, its pane and status. | works |
+| `pr-herdr poll` | Asks the daemon for a cycle now and prints its events and actions. | only warns |
+| `pr-herdr poll --dry-run` | Runs a cycle here and prints what would happen; runs no action and saves nothing. | works |
+| `pr-herdr daemon start` | Starts the daemon in the background; a no-op if it's running. Needs herdr running. | — |
+| `pr-herdr daemon stop` | Stops the daemon. | — |
+| `pr-herdr daemon status` | Whether the daemon runs (exit code 1 if not), its last cycle and log. | — |
+| `pr-herdr events` | The event kinds rules can match. | works |
+| `pr-herdr doctor` | Checks config, GitHub auth, herdr, repos and the daemon. | works |
+| `pr-herdr version` | Prints the version. | works |
 
 The daemon exits by itself when herdr stops.
 
@@ -147,56 +156,8 @@ agent     = "claude"              # agent started in the tab
 - A tab is opened once per PR. If you close it, it isn't reopened. A PR whose
   session isn't running waits, with notifications only, until it is. Merged
   and closed PRs keep their tab.
+- pr-herdr doesn't create worktrees or check out branches. Say in your prompts
+  how the agent should get the PR's code.
 
 Daemon logs are in `~/.local/state/pr-herdr/daemon.log` (`pr-herdr daemon
 status` shows the path).
-
-## Use case: an agent per PR
-
-You maintain `acme/app` and want an agent to look after each of your PRs while
-you work on something else.
-
-1. Configure the repo, with the prompts you want for each kind of event:
-
-   ```toml
-   [[rules]]
-   on = ["*"]
-   action = "notify"
-
-   [[repos]]
-   repo = "acme/app"
-   workspace = "app PRs"
-   cwd = "~/code/app"
-   agent = "claude"
-
-     [[repos.rules]]
-     on = ["review.changes_requested"]
-     action = "prompt"
-     template = "{actor} requested changes on {url}. Check out the PR branch in a worktree, address the review and push."
-
-     [[repos.rules]]
-     on = ["ci.failed"]
-     action = "prompt"
-     template = "CI failed on {url}. Find the failing job, fix it and push."
-   ```
-
-2. Preview what the daemon would do, without touching anything:
-
-   ```sh
-   pr-herdr poll --dry-run
-   # would open tab acme/app#42 in workspace "app PRs" of session "default", start claude
-   ```
-
-3. Open a PR on GitHub. Within one poll interval, a tab `acme/app#42` appears
-   in the workspace "app PRs", in `~/code/app`, with Claude running and the
-   tab titled with the PR's status (`PR #42 · CI …`).
-
-4. A reviewer requests changes. You get a herdr notification, and Claude in
-   that tab receives the review prompt and starts working on it. When CI
-   fails, it gets the CI prompt. `pr-herdr list` shows every PR and its pane.
-
-5. When the PR is merged, pr-herdr stops following it. The tab stays, so you
-   can read what the agent did before closing it.
-
-pr-herdr doesn't create worktrees or check out branches. Say in your prompts
-how the agent should get the PR's code, as in the example above.

@@ -1,0 +1,38 @@
+# Release config: run by .github/workflows/release.yml when a v* tag is pushed.
+# Try it locally without publishing: goreleaser release --snapshot --clean
+version: 2
+
+project_name: pr-herdr
+
+builds:
+  - id: pr-herdr
+    main: ./cmd/pr-herdr
+    binary: pr-herdr
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/sbouchardet/pr-herdr/internal/cli.Version={{ .Tag }}
+    # herdr-plugin.toml declares linux and macos only.
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+
+archives:
+  - formats: [tar.gz]
+    # No version in the name, so the latest release always has the same URLs:
+    # https://github.com/sbouchardet/pr-herdr/releases/latest/download/pr-herdr_linux_amd64.tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - config.example.toml
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github
+  sort: asc
+
+release:
+  prerelease: auto # tags like v0.2.0-rc.1 become pre-releases

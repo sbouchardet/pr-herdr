@@ -20,6 +20,12 @@ make install                   # build + copy to ~/.local/bin (BIN_DIR=...)
 go test ./internal/poller -run TestDryRunChangesNothing   # single test
 ```
 
+Releases: pushing a `v*` tag runs `.github/workflows/release.yml` (tests, then GoReleaser with
+`.goreleaser.yaml`). It publishes `pr-herdr_<os>_<arch>.tar.gz` for linux/darwin × amd64/arm64,
+plus `checksums.txt`. Asset names carry **no version**, so `releases/latest/download/<asset>` is a
+stable URL; keep it that way for the install script. Try it locally without publishing:
+`mise exec goreleaser@2 -- goreleaser release --snapshot --clean` (it writes to `dist/`).
+
 For manual runs, isolate everything with env vars so the real state, config and herdr stay untouched:
 `PR_HERDR_STATE_DIR` (state + daemon files), `HERDR_PLUGIN_CONFIG_DIR` (config.toml/.env),
 `HERDR_SOCKET_PATH` (what `Ping` dials) and `HERDR_BIN_PATH` (the herdr CLI used for actions).

@@ -4,6 +4,9 @@
 
 # pr-herdr
 
+**Stop babysitting your pull requests. pr-herdr watches them and hands every
+review, comment and CI failure to the agent working on the PR.**
+
 A [herdr](https://herdr.dev) plugin that watches your GitHub PRs and reacts to
 changes (reviews, comments, CI, conflicts, merges). It either sends a
 notification or sends a prompt to the herdr pane linked to the PR.

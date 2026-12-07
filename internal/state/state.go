@@ -32,12 +32,18 @@ type Entry struct {
 	// Placed: the PR's pane question is settled (pr-herdr opened a tab for it, or
 	// it was tracked by hand), so no tab is opened for it automatically again.
 	Placed bool `json:"placed,omitempty"`
+	// Discovered: a pr.discovered event is pending for the PR, which this
+	// [discover] search brought in. Cleared once the event is delivered.
+	Discovered string `json:"discovered,omitempty"`
 }
 
 // State is the content of state.json.
 type State struct {
 	Version int               `json:"version"`
 	PRs     map[string]*Entry `json:"prs"` // key: owner/repo#N
+	// Baselined: a cycle has run. The first one only records what the searches
+	// find, so starting pr-herdr doesn't emit pr.discovered for every PR.
+	Baselined bool `json:"baselined,omitempty"`
 }
 
 // Store is state.json inside a directory.

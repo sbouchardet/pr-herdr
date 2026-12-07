@@ -1,5 +1,5 @@
 // Package poller runs one poll cycle: discover PRs, fetch snapshots, diff,
-// persist, then deliver actions. Only the daemon runs real cycles (so events are
+// persist, deliver actions, open tabs, then announce newly discovered PRs. Only the daemon runs real cycles (so events are
 // processed in one place); `poll --dry-run` runs a read-only cycle.
 package poller
 
@@ -86,17 +86,19 @@ type title struct{ session, pane, text string }
 func (p *Poller) Cycle(ctx context.Context, dryRun bool) (*Result, error) {
 	res := &Result{At: time.Now(), DryRun: dryRun, Events: []diff.Event{}, Actions: []rules.Action{}}
 
-	discovered := map[string]bool{}
+	discovered := map[string]string{} // key → the first search that found it
+	searched := p.Cfg.Discover        // every search answered
 	if p.Cfg.Discover {
 		for _, q := range p.Cfg.Queries {
 			keys, err := p.GH.SearchPRs(ctx, q)
 			if err != nil {
 				res.addErr(p.Log, "search %q: %v", q, err)
+				searched = false
 				continue
 			}
 			for _, k := range keys {
-				if p.Cfg.Follows(repoOf(k)) {
-					discovered[k] = true
+				if _, seen := discovered[k]; !seen && p.Cfg.Follows(repoOf(k)) {
+					discovered[k] = q
 				}
 			}
 		}
@@ -133,7 +135,7 @@ func (p *Poller) Cycle(ctx context.Context, dryRun bool) (*Result, error) {
 	var deliveries []delivery
 	var titles []title
 	apply := func(st *state.State) error {
-		deliveries, titles = p.apply(st, discovered, snapshots)
+		deliveries, titles = p.apply(st, discovered, searched, snapshots)
 		res.Tracked = len(st.PRs)
 		return nil
 	}
@@ -150,6 +152,18 @@ func (p *Poller) Cycle(ctx context.Context, dryRun bool) (*Result, error) {
 			}
 		}
 	}
+	p.deliver(ctx, res, deliveries, dryRun)
+	if err := p.place(ctx, res, current, dryRun); err != nil {
+		return nil, err
+	}
+	if err := p.announce(ctx, res, current, dryRun); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// deliver plans each event's actions and, unless dryRun, performs them.
+func (p *Poller) deliver(ctx context.Context, res *Result, deliveries []delivery, dryRun bool) {
 	for _, d := range deliveries {
 		res.Events = append(res.Events, d.event)
 		for _, a := range rules.Plan(p.Cfg, d.event, d.snap, d.paneID, d.session) {
@@ -160,10 +174,70 @@ func (p *Poller) Cycle(ctx context.Context, dryRun bool) (*Result, error) {
 			res.Actions = append(res.Actions, a)
 		}
 	}
-	if err := p.place(ctx, res, current, dryRun); err != nil {
-		return nil, err
+}
+
+// newTabPane stands, in a dry run, for the pane of a tab place would open.
+const newTabPane = "(new tab)"
+
+// announce delivers pr.discovered for PRs that a search brought in. It runs
+// after place so that a prompt rule has the PR's new pane (and agent): a PR
+// whose tab is still due waits for it, like the tab waits for its session.
+func (p *Poller) announce(ctx context.Context, res *Result, current *state.State, dryRun bool) error {
+	if !dryRun { // place may have linked panes since
+		var err error
+		if current, err = p.Store.Read(); err != nil {
+			return err
+		}
 	}
-	return res, nil
+	planned := map[string]bool{}
+	for _, pl := range res.Placed {
+		planned[pl.Key] = pl.Error == ""
+	}
+	var deliveries []delivery
+	for _, key := range sortedKeys(current.PRs) {
+		e := current.PRs[key]
+		if e.Discovered == "" || e.Snapshot == nil {
+			continue
+		}
+		d := delivery{diff.Discovered(key, *e.Snapshot, e.Discovered), *e.Snapshot, e.PaneID, e.Session}
+		if proj := p.tabDue(key, e); proj != nil {
+			if !dryRun || !planned[key] {
+				continue
+			}
+			d.paneID, d.session = newTabPane, proj.HerdrSession()
+		}
+		deliveries = append(deliveries, d)
+	}
+	if len(deliveries) == 0 {
+		return nil
+	}
+	if !dryRun { // cleared before acting, like other events are saved before delivery
+		err := p.Store.Update(func(st *state.State) error {
+			for _, d := range deliveries {
+				if e, ok := st.PRs[d.event.Key]; ok {
+					e.Discovered = ""
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	p.deliver(ctx, res, deliveries, dryRun)
+	return nil
+}
+
+// tabDue returns the PR's repo when place should open a tab for it, else nil.
+func (p *Poller) tabDue(key string, e *state.Entry) *config.Repo {
+	if e.Placed || e.PaneID != "" || e.Snapshot == nil || e.Snapshot.State != "OPEN" {
+		return nil
+	}
+	proj := p.Cfg.RepoFor(repoOf(key))
+	if proj == nil || proj.Workspace == "" {
+		return nil
+	}
+	return proj
 }
 
 // place opens a tab for every PR of a repo with a workspace that has no pane
@@ -179,8 +253,8 @@ func (p *Poller) place(ctx context.Context, res *Result, current *state.State, d
 	alive := map[string]bool{}
 	for _, key := range sortedKeys(current.PRs) {
 		e := current.PRs[key]
-		proj := p.Cfg.RepoFor(repoOf(key))
-		if e.Placed || e.PaneID != "" || e.Snapshot == nil || e.Snapshot.State != "OPEN" || proj == nil || proj.Workspace == "" {
+		proj := p.tabDue(key, e)
+		if proj == nil {
 			continue
 		}
 		session := proj.HerdrSession()
@@ -255,13 +329,20 @@ func repoOf(key string) string {
 	return repo
 }
 
-// apply diffs every fetched snapshot against the stored one and updates st.
-func (p *Poller) apply(st *state.State, discovered map[string]bool, snapshots map[string]*github.Snapshot) ([]delivery, []title) {
-	for k := range discovered {
+// apply diffs every fetched snapshot against the stored one and updates st. A
+// PR a search brings in gets a pending pr.discovered, except before the first
+// cycle whose searches all answered (the baseline).
+func (p *Poller) apply(st *state.State, discovered map[string]string, searched bool, snapshots map[string]*github.Snapshot) ([]delivery, []title) {
+	for k, q := range discovered {
 		if _, ok := st.PRs[k]; !ok {
-			st.PRs[k] = &state.Entry{Source: state.SourceDiscovered}
+			e := &state.Entry{Source: state.SourceDiscovered}
+			if st.Baselined {
+				e.Discovered = q
+			}
+			st.PRs[k] = e
 		}
 	}
+	st.Baselined = st.Baselined || searched
 	var deliveries []delivery
 	var titles []title
 	for _, key := range sortedKeys(snapshots) {
@@ -286,7 +367,7 @@ func (p *Poller) apply(st *state.State, discovered map[string]bool, snapshots ma
 		}
 		entry.Snapshot = snap
 		finished := snap.State != "OPEN"
-		stale := entry.Source == state.SourceDiscovered && entry.PaneID == "" && p.Cfg.Discover && !discovered[key]
+		stale := entry.Source == state.SourceDiscovered && entry.PaneID == "" && p.Cfg.Discover && !isDiscovered(discovered, key)
 		if finished || stale {
 			delete(st.PRs, key)
 		}
@@ -344,4 +425,9 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func isDiscovered(discovered map[string]string, key string) bool {
+	_, ok := discovered[key]
+	return ok
 }

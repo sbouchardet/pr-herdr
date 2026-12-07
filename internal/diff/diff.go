@@ -9,8 +9,9 @@ import (
 )
 
 // Kinds lists every event kind, matchable in config rules (exact, "prefix.*" or "*").
-// Keep in sync with Diff, the README and config.example.toml.
+// Keep in sync with Diff, Discovered, the README and config.example.toml.
 var Kinds = []string{
+	"pr.discovered",
 	"review.approved",
 	"review.changes_requested",
 	"review.commented",
@@ -40,6 +41,18 @@ type Event struct {
 	Summary string `json:"summary"` // one human-readable line
 	Actor   string `json:"actor,omitempty"`
 	Detail  string `json:"detail,omitempty"`
+}
+
+// Discovered is the event of a PR a [discover] search just brought in. query is
+// the search that found it.
+func Discovered(key string, s github.Snapshot, query string) Event {
+	return Event{
+		Kind:    "pr.discovered",
+		Key:     key,
+		Summary: fmt.Sprintf("New PR %s by %s: %s", s.Ref(), s.Author, s.Title),
+		Actor:   s.Author,
+		Detail:  query,
+	}
 }
 
 // Diff returns the events between old and new. A nil old is the first snapshot

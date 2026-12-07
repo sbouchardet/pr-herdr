@@ -62,13 +62,22 @@ type Rule struct {
 	Notifiers  []string   `toml:"notifiers"`   // overrides [notify] notifiers for this rule
 }
 
-// Matches reports whether the rule applies to an event kind ("*", exact, or "prefix.*").
+// ExplicitKinds are event kinds that no wildcard matches: a rule must name them.
+// pr.discovered can fire for many PRs at once (a search or repo added to the
+// config), so it never reaches a rule by accident.
+var ExplicitKinds = map[string]bool{"pr.discovered": true}
+
+// Matches reports whether the rule applies to an event kind ("*", exact, or
+// "prefix.*"; wildcards skip ExplicitKinds).
 func (r Rule) Matches(kind string) bool {
 	for _, p := range r.On {
-		if p == "*" || p == kind {
+		if p == kind {
 			return true
 		}
-		if strings.HasSuffix(p, ".*") && strings.HasPrefix(kind, strings.TrimSuffix(p, "*")) {
+		if ExplicitKinds[kind] {
+			continue
+		}
+		if p == "*" || strings.HasSuffix(p, ".*") && strings.HasPrefix(kind, strings.TrimSuffix(p, "*")) {
 			return true
 		}
 	}

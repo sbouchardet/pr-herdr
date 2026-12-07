@@ -27,7 +27,7 @@ func TestParsePR(t *testing.T) {
 const prResponse = `{"data":{"repository":{"pullRequest":{
   "number":7,"title":"Add thing","url":"https://github.com/acme/app/pull/7","state":"OPEN",
   "isDraft":false,"reviewDecision":null,"mergeable":"MERGEABLE","headRefOid":"abc",
-  "repository":{"nameWithOwner":"acme/app"},"comments":{"totalCount":3},
+  "author":{"login":"alice"},"repository":{"nameWithOwner":"acme/app"},"comments":{"totalCount":3},
   "reviews":{"nodes":[
     {"id":"r1","state":"APPROVED","author":{"login":"eve"}},
     {"id":"r2","state":"PENDING","author":{"login":"me"}},
@@ -53,7 +53,7 @@ func TestFetchPR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.CI != "FAILURE" || s.CommentCount != 3 || s.ReviewDecision != "" || s.HeadSHA != "abc" {
+	if s.CI != "FAILURE" || s.CommentCount != 3 || s.ReviewDecision != "" || s.HeadSHA != "abc" || s.Author != "alice" {
 		t.Errorf("bad snapshot %+v", s)
 	}
 	if !slices.Equal(s.ReviewRequests, []string{"bob", "team-z"}) {

@@ -16,6 +16,8 @@ How pr-herdr is built, and why. What each command does for users is in the
    `[[repos.rules]]` (`Config.RulesFor`).
 5. `rules.Executor` performs them through notifiers or the herdr client.
 6. `place` opens a tab for new PRs of repos with a `workspace`.
+7. `announce` delivers the pending `pr.discovered` events (steps 4–5), now that
+   their PRs have a pane.
 
 ## Decisions
 
@@ -75,8 +77,30 @@ The first snapshot of a PR is a baseline: no events. Reviews are diffed by id,
 comments by count. A PR that's no longer open is dropped after its last event; a
 discovered PR without a pane is dropped when it leaves the search results; a dead
 pane is unlinked, not untracked. A GraphQL `NOT_FOUND` means the PR is gone, not
-an error. The event kinds in `diff.Kinds`, `Diff`, the README and
+an error. The event kinds in `diff.Kinds`, `Diff`, `Discovered`, the README and
 `config.example.toml` must stay in sync.
+
+`pr.discovered` is the one exception to the baseline (issue #3, decided with the
+user):
+
+- Only a rule that names it matches it: `"*"` and `"pr.*"` skip it
+  (`config.ExplicitKinds`), so a broad rule, the default notify-all included,
+  never fires for every PR a new search or repo brings in.
+- A PR a search brings in that isn't tracked yet gets `Entry.Discovered` (the
+  first query that found it, in config order): the event is pending. `track`
+  never sets it.
+- It's delivered by `announce`, after `place`, so a `prompt` rule targets the
+  PR's new pane, whose agent `StartAgent` waited for. A PR whose tab is still
+  due (session down, `OpenTab` failed) keeps it pending; any other PR gets it
+  at once, without a pane. It's cleared before the actions run, like other
+  events are saved before theirs. A dry run shows a due tab's pane as
+  `(new tab)`.
+- No PR is marked before `State.Baselined`, set by the first cycle whose
+  searches all answered: starting pr-herdr (or a failed search on that first
+  cycle) doesn't announce every open PR. A search or repo added later does
+  announce the PRs it brings in.
+- A discovered PR without a pane is dropped when it leaves the results, so it's
+  announced again if it comes back (e.g. a review requested again).
 
 ### Repos and tabs (decided with the user)
 

@@ -22,6 +22,7 @@ notifiers = ["herdr"]
 
 # Rules: every rule whose `on` matches an event fires. `on` accepts exact kinds,
 # "prefix.*" or "*". Run `pr-herdr events` for the list of kinds.
+# pr.discovered is matched only by name: "*" and "pr.*" skip it.
 # Actions:
 #   notify  send through the notifiers (works for any PR); a rule may set its
 #           own `notifiers = [...]` to override [notify]
@@ -32,6 +33,9 @@ notifiers = ["herdr"]
 # for notify too.
 # Template placeholders: {kind} {summary} {actor} {detail} {key} {repo} {number}
 # {title} {url} {pane}
+# pr.discovered fires once when a search brings in a PR not tracked yet ({actor}:
+# its author, {detail}: the search), after its tab and agent are up. Not on the
+# daemon's first cycle, nor for `pr-herdr track`.
 # Global [[rules]] apply to every PR. A repo's [[repos.rules]] are added
 # to them for that repo's PRs. Without any rule at all, built-in defaults
 # apply (notify all; prompt on review.changes_requested and ci.failed).
@@ -76,6 +80,11 @@ agent = "claude"
   on = ["comment.added"]
   action = "prompt"
   template = "There is a new comment on PR {repo}#{number} ({url}). Read it and answer or act on it."
+
+  [[repos.rules]]
+  on = ["pr.discovered"]
+  action = "prompt"
+  template = "{actor} opened PR {repo}#{number} ({url}), found by the search \"{detail}\". Read it and review it."
 
 # Notifications only for every repo of an organization.
 [[repos]]

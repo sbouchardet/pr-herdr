@@ -349,8 +349,10 @@ func readEnvFile(path string) map[string]string {
 	return values
 }
 
-// ConfigDir is herdr's plugin config dir. Plugin commands get it via env; pane
-// shells (where `pr-herdr track` runs) don't, so ask the herdr CLI, then fall back to XDG.
+// ConfigDir is herdr's plugin config dir: what `herdr plugin config-dir pr-herdr`
+// answers. Plugin commands get it via env; pane shells (where `pr-herdr track`
+// runs) don't, so ask the herdr CLI. If herdr can't answer, build the same path
+// with herdr's rule: $XDG_CONFIG_HOME/herdr/plugins/config/<id>.
 func ConfigDir(ctx context.Context) string {
 	if d := os.Getenv("HERDR_PLUGIN_CONFIG_DIR"); d != "" {
 		return d
@@ -363,7 +365,7 @@ func ConfigDir(ctx context.Context) string {
 			return d
 		}
 	}
-	return filepath.Join(xdg("XDG_CONFIG_HOME", ".config"), PluginID)
+	return filepath.Join(xdg("XDG_CONFIG_HOME", ".config"), "herdr", "plugins", "config", PluginID)
 }
 
 // StateDir deliberately ignores HERDR_PLUGIN_STATE_DIR: the daemon (started by

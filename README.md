@@ -24,10 +24,32 @@ notification or sends a prompt to the herdr pane linked to the PR.
 - Rules in `config.toml` decide what to do for each event: notify, prompt the
   agent, or run a command in the pane.
 
-## Install for development
+## Install
 
-> Prebuilt release binaries are planned. Until then, build from source as
-> described below.
+`install.sh` downloads the latest release for your system (Linux or macOS,
+amd64 or arm64), checks its SHA-256 and installs the `pr-herdr` binary in
+`~/.local/bin`. While the repository is private, it downloads through the
+[GitHub CLI](https://cli.github.com), so run `gh auth login` first.
+
+```sh
+gh api repos/sbouchardet/pr-herdr/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+```
+
+Options, as environment variables (put them before `sh`):
+
+| Variable | Default | |
+|---|---|---|
+| `VERSION` | `latest` | a release tag, such as `v0.1.0` |
+| `INSTALL_DIR` | `~/.local/bin` | where the binary goes |
+| `UNINSTALL` | | `1` removes pr-herdr completely |
+
+Running it again updates to the latest release. `UNINSTALL=1` stops the
+daemon, unregisters the plugin from herdr, and deletes the binary, the state
+(`~/.local/state/pr-herdr`, `~/.local/state/herdr/plugins/pr-herdr`) and the
+config (`$(herdr plugin config-dir pr-herdr)`, including `.env`). Tabs
+pr-herdr opened in herdr are left as they are.
+
+## Install for development
 
 Requires herdr ≥ 0.7.5 on Linux or macOS. You also need the
 [GitHub CLI](https://cli.github.com), authenticated with `gh auth login`.

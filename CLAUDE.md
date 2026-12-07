@@ -26,6 +26,13 @@ plus `checksums.txt`. Asset names carry **no version**, so `releases/latest/down
 stable URL; keep it that way for the install script. Try it locally without publishing:
 `mise exec goreleaser@2 -- goreleaser release --snapshot --clean` (it writes to `dist/`).
 
+`install.sh` (POSIX sh, shellcheck-clean) installs a release: `VERSION`, `INSTALL_DIR` and
+`UNINSTALL=1` are its only options, by the user's choice. It downloads with `gh release download`
+when gh is logged in (required while the repo is private), else with curl, and verifies
+`checksums.txt`. Uninstall must remove **everything** pr-herdr leaves: stop the daemon, unregister
+the plugin (`herdr plugin uninstall`, else `unlink`), and delete the binary, the state dir, herdr's
+plugin state dir and the config dir. Keep that list in sync when pr-herdr starts writing elsewhere.
+
 For manual runs, isolate everything with env vars so the real state, config and herdr stay untouched:
 `PR_HERDR_STATE_DIR` (state + daemon files), `HERDR_PLUGIN_CONFIG_DIR` (config.toml/.env),
 `HERDR_SOCKET_PATH` (what `Ping` dials) and `HERDR_BIN_PATH` (the herdr CLI used for actions).
@@ -94,7 +101,9 @@ tabs for new PRs of repos with a workspace.
   failure.
 - **Config/dirs**: the token comes from `GITHUB_TOKEN` env, then `.env` in the config dir, then
   `gh auth token` (the normal path). The config dir is `HERDR_PLUGIN_CONFIG_DIR`, then
-  `herdr plugin config-dir pr-herdr`, then XDG. The **state dir ignores `HERDR_PLUGIN_STATE_DIR`
+  `herdr plugin config-dir pr-herdr`; if herdr can't answer, the same path built with herdr's
+  rule (`$XDG_CONFIG_HOME/herdr/plugins/config/pr-herdr`). The user wants herdr's answer, never
+  a pr-herdr-specific path like `~/.config/pr-herdr`. The **state dir ignores `HERDR_PLUGIN_STATE_DIR`
   on purpose** (XDG `~/.local/state/pr-herdr`, or `PR_HERDR_STATE_DIR`). The reason: `track` runs
   in pane shells that lack the plugin env vars, and must share state with the daemon.
   `config.toml` parsing is strict: unknown keys are errors.

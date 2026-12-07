@@ -166,3 +166,16 @@ func TestInvalidRepos(t *testing.T) {
 		}
 	}
 }
+
+// Without herdr to ask, ConfigDir builds the path herdr would answer.
+func TestConfigDirWithoutHerdr(t *testing.T) {
+	cfgHome := t.TempDir()
+	t.Setenv("HERDR_PLUGIN_CONFIG_DIR", "")
+	t.Setenv("HERDR_BIN_PATH", "")
+	t.Setenv("PATH", "")
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	want := filepath.Join(cfgHome, "herdr", "plugins", "config", "pr-herdr")
+	if got := ConfigDir(context.Background()); got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}

@@ -6,6 +6,7 @@ pr-herdr is a [herdr](https://herdr.dev) plugin written in Go: the `pr-herdr` CL
 user's GitHub PRs and notifies, or prompts the agent in the herdr pane linked to a PR.
 
 - What each command does and how to configure it: `README.md`.
+- Setting up a development install (CLI and plugin): `docs/development.md`.
 - Architecture and the decisions behind it: `docs/arch.md`. Read it before changing how a
   command, the daemon, the state, the config or the plugin manifest behaves.
 

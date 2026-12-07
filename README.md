@@ -68,19 +68,7 @@ in this pane". To start the daemon right away, without restarting herdr, run
 `pr-herdr daemon start`. Then configure it (see
 [Configuration](#configuration)) and check everything with `pr-herdr doctor`.
 
-## Install for development
-
-```sh
-make install               # builds and copies to ~/.local/bin/pr-herdr
-herdr plugin link "$PWD"   # registers this checkout as the plugin
-CFG="$(herdr plugin config-dir pr-herdr)"
-cp config.example.toml "$CFG/config.toml"   # optional
-```
-
-The plugin runs whatever `pr-herdr` is in `PATH` or `~/.local/bin`, so
-`make install` is all it takes to try a change.
-
-How pr-herdr is built, and why: [`docs/arch.md`](docs/arch.md).
+To work on pr-herdr itself, see [`docs/development.md`](docs/development.md).
 
 ## Usage
 

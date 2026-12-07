@@ -1,0 +1,134 @@
+// Package cli defines the pr-herdr commands.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+
+	"github.com/spf13/cobra"
+
+	"github.com/sbouchardet/pr-herdr/internal/config"
+	"github.com/sbouchardet/pr-herdr/internal/daemon"
+	"github.com/sbouchardet/pr-herdr/internal/github"
+	"github.com/sbouchardet/pr-herdr/internal/herdr"
+	"github.com/sbouchardet/pr-herdr/internal/notify"
+	"github.com/sbouchardet/pr-herdr/internal/poller"
+	"github.com/sbouchardet/pr-herdr/internal/rules"
+	"github.com/sbouchardet/pr-herdr/internal/state"
+)
+
+// Version is set at build time with -ldflags "-X github.com/sbouchardet/pr-herdr/internal/cli.Version=…".
+var Version = "dev"
+
+// ExitError carries a specific exit code; Message may be empty (already printed).
+type ExitError struct {
+	Code    int
+	Message string
+}
+
+func (e *ExitError) Error() string { return e.Message }
+
+// env bundles the services commands use; tests replace fields.
+type env struct {
+	herdr  herdr.Client
+	store  state.Store
+	paths  daemon.Paths
+	stdout io.Writer
+}
+
+func newEnv() *env {
+	dir := config.StateDir()
+	return &env{
+		herdr:  herdr.CLI{},
+		store:  state.Store{Dir: dir},
+		paths:  daemon.Paths{Dir: dir},
+		stdout: os.Stdout,
+	}
+}
+
+// Main runs the CLI and returns the process exit code.
+func Main(args []string) int {
+	root := NewRoot(newEnv())
+	root.SetArgs(args)
+	err := root.ExecuteContext(context.Background())
+	if err == nil {
+		return 0
+	}
+	var ee *ExitError
+	if errors.As(err, &ee) {
+		if ee.Message != "" {
+			fmt.Fprintln(os.Stderr, "pr-herdr:", ee.Message)
+		}
+		return ee.Code
+	}
+	fmt.Fprintln(os.Stderr, "pr-herdr:", err)
+	return 1
+}
+
+// NewRoot builds the command tree.
+func NewRoot(e *env) *cobra.Command {
+	root := &cobra.Command{
+		Use:           "pr-herdr",
+		Short:         "Watch your GitHub PRs and notify or prompt the herdr pane tracking each one",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	root.SetOut(e.stdout)
+	root.CompletionOptions.DisableDefaultCmd = true // not in the agreed command set
+	root.AddCommand(
+		trackCmd(e), untrackCmd(e), listCmd(e),
+		pollCmd(e), daemonCmd(e),
+		eventsCmd(e), doctorCmd(e), versionCmd(e),
+		actionCmd(e),
+	)
+	return root
+}
+
+// newPoller wires a poller (and its executor) from the current config.
+func (e *env) newPoller(ctx context.Context, log *slog.Logger) (*poller.Poller, error) {
+	cfg, err := config.Load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	gh, err := github.New(cfg.Token, cfg.GitHubAPI)
+	if err != nil {
+		return nil, err
+	}
+	names := append([]string{}, cfg.Notifiers...)
+	for _, r := range cfg.Rules {
+		names = append(names, r.Notifiers...)
+	}
+	notifiers, err := notify.Build(names, notify.Deps{Herdr: e.herdr})
+	if err != nil {
+		return nil, err
+	}
+	return &poller.Poller{
+		Cfg:   cfg,
+		GH:    gh,
+		Herdr: e.herdr,
+		Store: e.store,
+		Log:   log,
+		Exec: &rules.Executor{
+			Notifiers:        notifiers,
+			DefaultNotifiers: cfg.Notifiers,
+			Herdr:            e.herdr,
+			Log:              log,
+		},
+	}, nil
+}
+
+func (e *env) requireDaemon(ctx context.Context) error {
+	if _, err := (daemon.Client{Paths: e.paths}).Status(ctx); err != nil {
+		if errors.Is(err, daemon.ErrNotRunning) {
+			return &ExitError{Code: 1, Message: "the daemon is not running, and pr-herdr only works with it running. Start it with `pr-herdr daemon start`."}
+		}
+		return err
+	}
+	return nil
+}
+
+func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }

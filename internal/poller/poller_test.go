@@ -1,0 +1,160 @@
+package poller
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sbouchardet/pr-herdr/internal/config"
+	"github.com/sbouchardet/pr-herdr/internal/github"
+	"github.com/sbouchardet/pr-herdr/internal/herdr/herdrtest"
+	"github.com/sbouchardet/pr-herdr/internal/notify"
+	"github.com/sbouchardet/pr-herdr/internal/rules"
+	"github.com/sbouchardet/pr-herdr/internal/state"
+)
+
+type fakeGH struct {
+	prs    map[string]*github.Snapshot
+	search []string
+}
+
+func (f *fakeGH) SearchPRs(context.Context, string) ([]string, error) { return f.search, nil }
+func (f *fakeGH) FetchPR(_ context.Context, k string) (*github.Snapshot, error) {
+	return f.prs[k], nil
+}
+
+func snap(mod func(*github.Snapshot)) *github.Snapshot {
+	s := &github.Snapshot{Repo: "acme/app", Number: 7, Title: "T", URL: "https://x/7", State: "OPEN", HeadSHA: "a", CI: "PENDING"}
+	if mod != nil {
+		mod(s)
+	}
+	return s
+}
+
+func setup(t *testing.T) (*Poller, *fakeGH, *herdrtest.Fake) {
+	t.Helper()
+	cfg, err := config.Parse("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &herdrtest.Fake{}
+	ns, err := notify.Build(cfg.Notifiers, notify.Deps{Herdr: h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	gh := &fakeGH{prs: map[string]*github.Snapshot{}}
+	p := &Poller{
+		Cfg: cfg, GH: gh, Herdr: h, Log: log, Store: state.Store{Dir: t.TempDir()},
+		Exec: &rules.Executor{Notifiers: ns, DefaultNotifiers: cfg.Notifiers, Herdr: h, Log: log},
+	}
+	return p, gh, h
+}
+
+func calls(h *herdrtest.Fake, prefix string) int {
+	n := 0
+	for _, c := range h.Recorded() {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestLinkedPRPromptsOnChangesRequested(t *testing.T) {
+	p, gh, h := setup(t)
+	ctx := context.Background()
+	_ = p.Store.Update(func(st *state.State) error {
+		st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p1", Source: state.SourceManual}
+		return nil
+	})
+	gh.prs["acme/app#7"] = snap(nil)
+	if res, err := p.Cycle(ctx, false); err != nil || len(res.Events) != 0 {
+		t.Fatalf("baseline cycle: %v %+v", err, res)
+	}
+	if !slices.Contains(h.Recorded(), "title | w1:p1 | PR #7 · CI …") {
+		t.Fatalf("pane title not set: %v", h.Recorded())
+	}
+
+	gh.prs["acme/app#7"] = snap(func(s *github.Snapshot) {
+		s.Reviews = []github.Review{{ID: "r1", State: "CHANGES_REQUESTED", Author: "bob"}}
+	})
+	res, err := p.Cycle(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Events) != 1 || res.Events[0].Kind != "review.changes_requested" {
+		t.Fatalf("events %+v", res.Events)
+	}
+	if calls(h, "notify") != 1 || calls(h, "prompt | w1:p1") != 1 {
+		t.Fatalf("calls %v", h.Recorded())
+	}
+}
+
+func TestDiscoveredOnlyNotifiesAndMergedIsDropped(t *testing.T) {
+	p, gh, h := setup(t)
+	ctx := context.Background()
+	gh.search = []string{"acme/app#7"}
+	gh.prs["acme/app#7"] = snap(nil)
+	_, _ = p.Cycle(ctx, false)
+	gh.prs["acme/app#7"] = snap(func(s *github.Snapshot) { s.CI, s.State = "FAILURE", "MERGED" })
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if calls(h, "prompt") != 0 || calls(h, "notify") != 2 {
+		t.Fatalf("calls %v", h.Recorded())
+	}
+	st, _ := p.Store.Read()
+	if _, ok := st.PRs["acme/app#7"]; ok {
+		t.Fatal("merged PR should be dropped")
+	}
+}
+
+func TestDryRunChangesNothing(t *testing.T) {
+	p, gh, h := setup(t)
+	ctx := context.Background()
+	_ = p.Store.Update(func(st *state.State) error {
+		st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p1", Source: state.SourceManual, Snapshot: snap(nil)}
+		return nil
+	})
+	gh.prs["acme/app#7"] = snap(func(s *github.Snapshot) { s.CI = "FAILURE" })
+	for range 2 { // same answer twice: nothing was consumed
+		res, err := p.Cycle(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Events) != 1 || len(res.Actions) != 2 || !res.DryRun {
+			t.Fatalf("dry run result %+v", res)
+		}
+	}
+	if len(h.Recorded()) != 0 {
+		t.Fatalf("dry run touched herdr: %v", h.Recorded())
+	}
+	st, _ := p.Store.Read()
+	if st.PRs["acme/app#7"].Snapshot.CI != "PENDING" {
+		t.Fatal("dry run saved state")
+	}
+}
+
+func TestDeadPaneIsUnlinked(t *testing.T) {
+	p, gh, h := setup(t)
+	h.Panes = map[string]bool{} // no pane exists
+	_ = p.Store.Update(func(st *state.State) error {
+		st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p1", Source: state.SourceManual, Snapshot: snap(nil)}
+		return nil
+	})
+	gh.prs["acme/app#7"] = snap(func(s *github.Snapshot) { s.CI = "FAILURE" })
+	if _, err := p.Cycle(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if calls(h, "prompt") != 0 {
+		t.Fatalf("prompted a dead pane: %v", h.Recorded())
+	}
+	st, _ := p.Store.Read()
+	if st.PRs["acme/app#7"].PaneID != "" {
+		t.Fatal("dead pane not unlinked")
+	}
+}

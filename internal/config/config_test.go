@@ -1,0 +1,122 @@
+package config
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestDefaults(t *testing.T) {
+	cfg, err := Parse("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Interval != 120*time.Second || !cfg.Discover || len(cfg.Rules) != len(DefaultRules) {
+		t.Fatalf("unexpected defaults %+v", cfg)
+	}
+	if !slices.Equal(cfg.Notifiers, []string{"herdr"}) {
+		t.Fatalf("notifiers %v", cfg.Notifiers)
+	}
+}
+
+func TestIntervalFloor(t *testing.T) {
+	cfg, err := Parse("[poll]\ninterval_seconds = 1\n")
+	if err != nil || cfg.Interval != 30*time.Second {
+		t.Fatalf("got %v, %v", cfg, err)
+	}
+}
+
+func TestRules(t *testing.T) {
+	cfg, err := Parse(`
+[notify]
+notifiers = ["herdr"]
+
+[[rules]]
+on = "ci.failed"
+action = "prompt"
+
+[[rules]]
+on = ["review.*"]
+notifiers = ["other"]
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.Rules[0].On, []string{"ci.failed"}) {
+		t.Errorf("string `on` not accepted: %v", cfg.Rules[0].On)
+	}
+	r := cfg.Rules[1]
+	if r.Action != ActionNotify || !r.Matches("review.approved") || r.Matches("ci.failed") {
+		t.Errorf("rule 2 wrong: %+v", r)
+	}
+	if !slices.Equal(r.Notifiers, []string{"other"}) {
+		t.Errorf("rule notifiers %v", r.Notifiers)
+	}
+}
+
+func TestInvalid(t *testing.T) {
+	for name, data := range map[string]string{
+		"bad action":       "[[rules]]\naction = \"explode\"\n",
+		"run without cmd":  "[[rules]]\naction = \"run\"\n",
+		"unknown key":      "[poll]\nintervall = 3\n",
+		"bad `on` element": "[[rules]]\non = [1]\n",
+	} {
+		if _, err := Parse(data); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+}
+
+func TestExampleConfigParses(t *testing.T) {
+	raw, err := os.ReadFile("../../config.example.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Parse(string(raw)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTokenOrder(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HERDR_PLUGIN_CONFIG_DIR", dir)
+	t.Setenv("GITHUB_TOKEN", "")
+	orig := GhTokenFunc
+	t.Cleanup(func() { GhTokenFunc = orig })
+	GhTokenFunc = func(context.Context) string { return "from-gh" }
+	ctx := context.Background()
+
+	check := func(wantToken, wantSource string) {
+		t.Helper()
+		cfg, err := Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cfg.Token != wantToken || cfg.TokenSource != wantSource {
+			t.Fatalf("got %q from %q, want %q from %q", cfg.Token, cfg.TokenSource, wantToken, wantSource)
+		}
+	}
+	check("from-gh", "gh auth token")
+	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("export GITHUB_TOKEN='from-file'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check("from-file", ".env")
+	t.Setenv("GITHUB_TOKEN", "from-env")
+	check("from-env", "GITHUB_TOKEN")
+}
+
+func TestLoadReportsPath(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HERDR_PLUGIN_CONFIG_DIR", dir)
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[[rules]]\naction = \"nope\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Load(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "config.toml") {
+		t.Fatalf("error should name the file: %v", err)
+	}
+}

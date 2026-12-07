@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check: # required by .github/rulesets/main.json; keep the name
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Go and golangci-lint at the versions pinned in .tool-versions.
+      - uses: jdx/mise-action@v5
+
+      - name: Lint
+        run: make lint
+
+      - name: Test
+        run: make test
+
+      - name: Check install.sh
+        run: shellcheck install.sh bin/launch

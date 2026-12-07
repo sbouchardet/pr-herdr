@@ -153,6 +153,15 @@ agent     = "claude"              # agent started in the tab
 - **Rules** map event kinds to actions. A `prompt` rule's `template` is the
   text sent to the PR's agent. Placeholders: `{kind}` `{summary}` `{actor}`
   `{detail}` `{key}` `{repo}` `{number}` `{title}` `{url}` `{pane}`.
+- **`pr.discovered`** is matched only by name: `"*"` and `"pr.*"` skip it, so
+  a broad rule never fires for every PR a search finds. It fires once when a `[discover]` search brings in an open
+  PR that isn't tracked yet (not for `track`). `{actor}` is the PR's author and
+  `{detail}` the search that found it. For a repo with a `workspace`, it fires
+  after the PR's tab opens and its agent starts, so a `prompt` rule can act
+  on the new PR, such as reviewing it. The daemon's first cycle only records
+  what the searches find, so starting pr-herdr doesn't fire it for every open
+  PR. Adding a search or a repo later fires it for the PRs they bring in. A PR
+  without a tab that leaves the results and comes back fires it again.
 - A tab is opened once per PR. If you close it, it isn't reopened. A PR whose
   session isn't running waits, with notifications only, until it is. Merged
   and closed PRs keep their tab.

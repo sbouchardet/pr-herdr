@@ -2,6 +2,7 @@ package poller
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"regexp"
@@ -18,11 +19,21 @@ import (
 )
 
 type fakeGH struct {
-	prs    map[string]*github.Snapshot
-	search []string
+	prs     map[string]*github.Snapshot
+	search  []string            // answer to every query not in byQuery
+	byQuery map[string][]string // answer to a given query
+	failing bool                // every search fails
 }
 
-func (f *fakeGH) SearchPRs(context.Context, string) ([]string, error) { return f.search, nil }
+func (f *fakeGH) SearchPRs(_ context.Context, q string) ([]string, error) {
+	if f.failing {
+		return nil, errors.New("search failed")
+	}
+	if keys, ok := f.byQuery[q]; ok {
+		return keys, nil
+	}
+	return f.search, nil
+}
 func (f *fakeGH) FetchPR(_ context.Context, k string) (*github.Snapshot, error) {
 	return f.prs[k], nil
 }
@@ -381,5 +392,187 @@ func TestRepoWithoutSessionOpensInDefault(t *testing.T) {
 	st, _ := p.Store.Read()
 	if st.PRs["acme/app#7"].Session != "default" {
 		t.Fatalf("entry session %q", st.PRs["acme/app#7"].Session)
+	}
+}
+
+const discoverConfig = `
+[discover]
+queries = ["mine", "reviews"]
+
+[[rules]] # no wildcard matches pr.discovered
+on = ["*", "pr.*"]
+action = "notify"
+
+[[repos]]
+repo = "acme/app"
+session = "work"
+workspace = "app PRs"
+agent = "claude"
+
+  [[repos.rules]]
+  on = "pr.discovered"
+  action = "prompt"
+  template = "review {url} ({actor}, {detail})"
+
+[[repos]]
+repo = "acme/lib"
+
+  [[repos.rules]]
+  on = "pr.discovered"
+  template = "new {key}"
+`
+
+// discoverSetup returns a poller past its baseline cycle (which found nothing),
+// with acme/app#7 (a repo with a workspace) and acme/lib#1 (without) on GitHub.
+func discoverSetup(t *testing.T) (*Poller, *fakeGH, *herdrtest.Fake) {
+	t.Helper()
+	p, gh, h := setup(t)
+	withConfig(t, p, discoverConfig)
+	gh.prs["acme/app#7"] = snap(func(s *github.Snapshot) { s.Author = "alice" })
+	gh.prs["acme/lib#1"] = snap(func(s *github.Snapshot) { s.Repo, s.Number, s.Author = "acme/lib", 1, "bob" })
+	if _, err := p.Cycle(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	return p, gh, h
+}
+
+func kinds(res *Result) []string {
+	var out []string
+	for _, e := range res.Events {
+		out = append(out, e.Kind)
+	}
+	return out
+}
+
+func TestDiscoveredPRIsPromptedAfterItsTab(t *testing.T) {
+	p, gh, h := discoverSetup(t)
+	ctx := context.Background()
+	gh.byQuery = map[string][]string{"reviews": {"acme/app#7"}}
+	res, err := p.Cycle(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"open@work | app PRs | acme/app#7 | ",
+		"title@work | t1:p1 | PR #7 · CI …",
+		"agent@work | t1:p1 | app-7 | claude",
+		"prompt@work | t1:p1 | review https://x/7 (alice, reviews)",
+	}
+	if got := h.Recorded(); !slices.Equal(got, want) {
+		t.Fatalf("calls\n got %q\nwant %q", got, want)
+	}
+	if !slices.Equal(kinds(res), []string{"pr.discovered"}) {
+		t.Fatalf("events %+v", res.Events)
+	}
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if calls(h, "prompt") != 1 {
+		t.Fatalf("announced twice: %v", h.Recorded())
+	}
+	if st, _ := p.Store.Read(); st.PRs["acme/app#7"].Discovered != "" {
+		t.Fatal("pending event not cleared")
+	}
+}
+
+func TestFirstSearchesAreABaseline(t *testing.T) {
+	p, gh, h := setup(t)
+	withConfig(t, p, discoverConfig)
+	ctx := context.Background()
+	gh.search = []string{"acme/lib#1"}
+	gh.prs["acme/lib#1"] = snap(func(s *github.Snapshot) { s.Repo, s.Number = "acme/lib", 1 })
+
+	gh.failing = true // no baseline until every search answers
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	gh.failing = false
+	for range 2 {
+		res, err := p.Cycle(ctx, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Events) != 0 {
+			t.Fatalf("baseline emitted %+v", res.Events)
+		}
+	}
+	if calls(h, "notify") != 0 {
+		t.Fatalf("calls %v", h.Recorded())
+	}
+}
+
+func TestTrackedPRIsNotAnnounced(t *testing.T) {
+	p, gh, _ := discoverSetup(t)
+	_ = p.Store.Update(func(st *state.State) error {
+		st.PRs["acme/lib#1"] = &state.Entry{Source: state.SourceManual, Placed: true}
+		return nil
+	})
+	gh.search = []string{"acme/lib#1"} // found by a search too, but already tracked
+	res, err := p.Cycle(context.Background(), false)
+	if err != nil || len(res.Events) != 0 {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestAnnounceWaitsForTheTab(t *testing.T) {
+	p, gh, h := discoverSetup(t)
+	ctx := context.Background()
+	h.DeadSessions = map[string]bool{"work": true}
+	gh.search = []string{"acme/app#7"}
+	if res, err := p.Cycle(ctx, false); err != nil || len(res.Events) != 0 {
+		t.Fatalf("announced without a pane: %v %+v", err, res)
+	}
+	if st, _ := p.Store.Read(); st.PRs["acme/app#7"].Discovered != "mine" {
+		t.Fatalf("pending event lost: %+v", st.PRs["acme/app#7"])
+	}
+	h.DeadSessions = nil
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(h.Recorded(), "prompt@work | t1:p1 | review https://x/7 (alice, mine)") {
+		t.Fatalf("not announced once the tab opened: %v", h.Recorded())
+	}
+}
+
+func TestPRWithoutTabIsAnnouncedAtOnceAndAgainWhenBack(t *testing.T) {
+	p, gh, h := discoverSetup(t)
+	ctx := context.Background()
+	gh.search = []string{"acme/lib#1"}
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if calls(h, "notify | new acme/lib#1") != 1 {
+		t.Fatalf("calls %v", h.Recorded())
+	}
+	gh.search = nil // leaves the results: dropped
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	gh.search = []string{"acme/lib#1"}
+	if _, err := p.Cycle(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if calls(h, "notify | new acme/lib#1") != 2 {
+		t.Fatalf("not announced again: %v", h.Recorded())
+	}
+}
+
+func TestDryRunPlansTheAnnounce(t *testing.T) {
+	p, gh, h := discoverSetup(t)
+	gh.search = []string{"acme/app#7"}
+	for range 2 { // nothing was consumed
+		res, err := p.Cycle(context.Background(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Actions) != 1 || res.Actions[0].Kind != "prompt" || res.Actions[0].PaneID != newTabPane || res.Actions[0].Session != "work" {
+			t.Fatalf("actions %+v", res.Actions)
+		}
+	}
+	if len(h.Recorded()) != 0 {
+		t.Fatalf("dry run touched herdr: %v", h.Recorded())
+	}
+	if st, _ := p.Store.Read(); len(st.PRs) != 0 {
+		t.Fatal("dry run saved state")
 	}
 }

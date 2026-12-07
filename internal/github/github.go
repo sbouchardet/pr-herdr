@@ -29,6 +29,7 @@ type Snapshot struct {
 	Repo           string   `json:"repo"`
 	Number         int      `json:"number"`
 	Title          string   `json:"title"`
+	Author         string   `json:"author,omitempty"` // PR author's login; "ghost" when deleted
 	URL            string   `json:"url"`
 	State          string   `json:"state"` // OPEN | CLOSED | MERGED
 	Draft          bool     `json:"draft"`
@@ -70,6 +71,7 @@ func New(token, api string) (*Client, error) {
 
 const prFields = `
   number title url state isDraft reviewDecision mergeable headRefOid
+  author { login }
   repository { nameWithOwner }
   comments { totalCount }
   reviews(last: 50) { nodes { id state author { login } } }
@@ -183,10 +185,13 @@ func (c *Client) FetchPR(ctx context.Context, key string) (*Snapshot, error) {
 }
 
 type gqlPR struct {
-	Number         int    `json:"number"`
-	Title          string `json:"title"`
-	URL            string `json:"url"`
-	State          string `json:"state"`
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	URL    string `json:"url"`
+	State  string `json:"state"`
+	Author *struct {
+		Login string `json:"login"`
+	} `json:"author"`
 	IsDraft        bool   `json:"isDraft"`
 	ReviewDecision string `json:"reviewDecision"`
 	Mergeable      string `json:"mergeable"`
@@ -237,8 +242,12 @@ func (p gqlPR) snapshot() Snapshot {
 		Mergeable:      p.Mergeable,
 		HeadSHA:        p.HeadRefOid,
 		CommentCount:   p.Comments.TotalCount,
+		Author:         "ghost",
 		ReviewRequests: []string{},
 		Reviews:        []Review{},
+	}
+	if p.Author != nil {
+		s.Author = p.Author.Login
 	}
 	if n := p.Commits.Nodes; len(n) > 0 && n[0].Commit.StatusCheckRollup != nil {
 		s.CI = n[0].Commit.StatusCheckRollup.State

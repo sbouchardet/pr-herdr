@@ -84,6 +84,17 @@ func TestDiffActor(t *testing.T) {
 	}
 }
 
+func TestDiscovered(t *testing.T) {
+	ev := Discovered("acme/app#7", snap(func(s *github.Snapshot) { s.Author, s.Title = "alice", "Add thing" }), "is:pr review-requested:@me")
+	want := Event{Kind: "pr.discovered", Key: "acme/app#7", Summary: "New PR acme/app#7 by alice: Add thing", Actor: "alice", Detail: "is:pr review-requested:@me"}
+	if ev != want {
+		t.Fatalf("got %+v\nwant %+v", ev, want)
+	}
+	if !slices.Contains(Kinds, ev.Kind) {
+		t.Error("pr.discovered missing from Kinds")
+	}
+}
+
 func TestEveryKindIsListed(t *testing.T) {
 	for _, k := range reviewKinds {
 		if !slices.Contains(Kinds, k) {

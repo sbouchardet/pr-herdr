@@ -58,6 +58,18 @@ notifiers = ["other"]
 	}
 }
 
+func TestWildcardsSkipExplicitKinds(t *testing.T) {
+	for _, on := range []string{"*", "pr.*"} {
+		r := Rule{On: []string{on}}
+		if r.Matches("pr.discovered") || !r.Matches("pr.merged") {
+			t.Errorf("%q: pr.discovered must need its own name", on)
+		}
+	}
+	if !(Rule{On: []string{"*", "pr.discovered"}}).Matches("pr.discovered") {
+		t.Error("named pr.discovered not matched")
+	}
+}
+
 func TestInvalid(t *testing.T) {
 	for name, data := range map[string]string{
 		"bad action":       "[[rules]]\naction = \"explode\"\n",

@@ -317,12 +317,18 @@ func (m model) viewTracking(head string, w int) string {
 		lines = append(lines, " "+mark+" "+pad(styleBold.Render(j.s.Key), m.keyWidth())+" "+ansi.Truncate(msg, w-m.keyWidth()-6, "…"))
 	}
 	room := m.height - len(out)
-	if m.phase == phaseDone {
+	switch {
+	case m.phase == phaseDone:
 		room -= 4
+	case m.quitting:
+		room -= 2
 	}
 	room = max(room, 1)
 	end := min(max(m.jobIdx+1, room), len(lines))
 	out = append(out, lines[max(end-room, 0):end]...)
+	if m.quitting && m.jobIdx < len(m.jobs) {
+		out = append(out, "", styleWarn.Render(" closing after "+m.jobs[m.jobIdx].s.Key+" finishes"))
+	}
 	if m.phase == phaseDone {
 		sum := styleOK.Render(fmt.Sprintf("%d tracked", ok))
 		if failed > 0 {

@@ -52,8 +52,9 @@ type model struct {
 	filtering bool
 	flash     string
 
-	jobs   []job
-	jobIdx int
+	jobs     []job
+	jobIdx   int
+	quitting bool
 
 	width, height int
 }
@@ -102,6 +103,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m model) key(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if k.String() == "ctrl+c" {
+		if m.phase == phaseTracking {
+			m.quitting = true
+			return m, nil
+		}
 		return m, tea.Quit
 	}
 	m.flash = ""
@@ -247,6 +252,9 @@ func (m model) tracked(msg trackedMsg) (tea.Model, tea.Cmd) {
 		m.markTracked(j.s.Key, msg.res.Location)
 	}
 	m.jobIdx++
+	if m.quitting {
+		return m, tea.Quit
+	}
 	if m.jobIdx < len(m.jobs) {
 		return m, m.trackNext()
 	}

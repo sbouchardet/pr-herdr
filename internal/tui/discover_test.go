@@ -285,3 +285,29 @@ func TestTrackingKeepsTheCurrentPRVisible(t *testing.T) {
 		t.Fatalf("view:\n%s", view)
 	}
 }
+
+func TestCtrlCWhileTrackingWaitsForTheCurrentPR(t *testing.T) {
+	tr := &fakeTracker{}
+	m := loaded(t, tr, suggestion("acme/app", 7, "Fix", nil), suggestion("other/lib", 3, "Bump", nil))
+	m, _ = press(m, "a", "enter")
+	m, track := press(m, "enter")
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	m = next.(model)
+	if cmd != nil {
+		t.Fatalf("ctrl+c quit in the middle of a Track: %T", cmd())
+	}
+	if !strings.Contains(m.View(), "closing after acme/app#7") {
+		t.Fatalf("view:\n%s", m.View())
+	}
+	next, cmd = m.Update(track())
+	if cmd == nil {
+		t.Fatal("no quit after the current PR")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatalf("got %T after the current PR", cmd())
+	}
+	if !slices.Equal(tr.tracked, []string{"acme/app#7"}) {
+		t.Fatalf("tracked %v", tr.tracked)
+	}
+	_ = next
+}

@@ -106,6 +106,14 @@ func (p *fakePanes) LabelPane(_ context.Context, session, pane, label string) er
 	return nil
 }
 
+func (p *fakePanes) LabelTab(_ context.Context, session, pane, label string) error {
+	p.record("tablabel", session, pane, label)
+	if p.failLabel {
+		return errors.New("pane_not_found")
+	}
+	return nil
+}
+
 func (p *fakePanes) record(parts ...string) { p.calls = append(p.calls, strings.Join(parts, " | ")) }
 
 func (p *fakePanes) OpenTab(_ context.Context, session, workspace, label, cwd string) (string, error) {

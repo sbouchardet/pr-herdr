@@ -132,16 +132,18 @@ user's choice.
 - `start_prompt` is sent once, when `discover` opens the tab or `track` links
   the PR to a pane, so a PR picked when it's already waiting for review still
   gets a first prompt.
-- Until 2026-12-08 `track` only linked and titled the pane: an agent may be
-  busy there. The user reversed it to bring `track` close to `discover`:
-  `track` names the PR's tab after its key, or only the pane when the tab has
-  other panes (`LabelPane`), starts the repo's `agent` unless one already runs
-  in the pane, and sends `start_prompt` to the pane's agent either way. Running
-  `track` again for the pane the PR already has only refreshes its title. The
-  default is one PR per tab: `track` in a pane that already tracks another PR
-  (same session) opens a new tab from the Destination, as `discover` does, or
-  answers where the PR is if it's already tracked. A pane holding several PRs
-  is only a leftover of older versions.
+- Until 2026-12-08 `track` only linked and titled the pane: an agent may be busy
+  there. The user reversed it to bring `track` close to `discover`: `track`
+  names the PR's tab after its key (`LabelTab`). When the tab has other panes
+  (`PaneInfo.TabPanes`), it names the pane after the key (`LabelPane`) and the
+  tab after the PRs of its panes, comma-separated, in pane order. The core
+  decides, because the tab's name needs the state. It starts the repo's `agent`
+  unless one already runs in the pane, and sends `start_prompt` to the pane's
+  agent either way. Running `track` again for the pane the PR already has only
+  refreshes its title. The default is one PR per tab: `track` in a pane that
+  already tracks another PR (same session) opens a new tab from the Destination,
+  as `discover` does, or answers where the PR is if it's already tracked. A pane
+  holding several PRs is only a leftover of older versions.
 - A PR whose session is down: discover fails to open its tab and says so; panes
   of a stopped session are never untracked.
 - **pr-herdr doesn't create worktrees or check out branches**: the user decided
@@ -187,7 +189,8 @@ choice). `[[startup]]` runs `daemon start` on every herdr server start.
 ## herdr behavior (0.9.5)
 
 Verified against a live herdr:
-- `ping`, `workspace list/create`, `tab create/rename/get`, `pane get`;
+- `ping`, `workspace list/create`, `tab create/rename`, `pane get`,
+  `pane list`;
 - `pane report-metadata --title` (shows as the pane title);
 - `agent start` and `agent prompt` (the agent answered);
 - the herdr CLI honors `HERDR_SOCKET_PATH`;
@@ -199,7 +202,7 @@ herdr rejects agent names outside `^[a-z][a-z0-9_-]{0,31}$` (`agentName`). The
 JSON shapes of these commands come from `herdr api schema --json`.
 
 Not verified yet:
-- `pane rename` (`LabelPane` on a tab with several panes);
+- `pane rename` (`LabelPane`) and `pane list --workspace` (`DescribePane`);
 - whether a `notification show` is visible (it returns success);
 - whether pane shells get `HERDR_PANE_ID` and `HERDR_SESSION`;
 - a second *running* herdr session (only a stopped one was tried).

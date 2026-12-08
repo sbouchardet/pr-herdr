@@ -23,12 +23,17 @@ func (p Panes) SetTitle(ctx context.Context, session, paneID, title string) erro
 // DescribePane implements tracking.Panes.
 func (p Panes) DescribePane(ctx context.Context, session, paneID string) (tracking.PaneInfo, error) {
 	info, err := p.Client.In(session).DescribePane(ctx, paneID)
-	return tracking.PaneInfo{Workspace: info.Workspace, Agent: info.Agent}, err
+	return tracking.PaneInfo{Workspace: info.Workspace, Agent: info.Agent, TabPanes: info.TabPanes}, err
 }
 
 // LabelPane implements tracking.Panes.
 func (p Panes) LabelPane(ctx context.Context, session, paneID, label string) error {
 	return p.Client.In(session).LabelPane(ctx, paneID, label)
+}
+
+// LabelTab implements tracking.Panes.
+func (p Panes) LabelTab(ctx context.Context, session, paneID, label string) error {
+	return p.Client.In(session).LabelTab(ctx, paneID, label)
 }
 
 // StartAgent implements tracking.Panes.

@@ -171,6 +171,18 @@ func (s session) LabelPane(_ context.Context, pane, label string) error {
 	return nil
 }
 
+// LabelTab implements herdr.Client.
+func (f *Fake) LabelTab(_ context.Context, pane, label string) error {
+	f.record("", "tablabel", pane, label)
+	return nil
+}
+
+// LabelTab implements herdr.Client.
+func (s session) LabelTab(_ context.Context, pane, label string) error {
+	s.record(s.name, "tablabel", pane, label)
+	return nil
+}
+
 // StartAgent implements herdr.Client.
 func (f *Fake) StartAgent(_ context.Context, pane, name, kind string) error {
 	f.record("", "agent", pane, name, kind)

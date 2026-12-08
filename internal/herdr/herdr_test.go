@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -70,8 +71,8 @@ func TestSocketPath(t *testing.T) {
 }
 
 // fakeHerdrBin is a herdr executable that logs "$HERDR_SOCKET_PATH|args" and
-// answers like herdr 0.9.5 for the commands OpenTab, DescribePane and LabelPane
-// use. Its panes run claude, in tab w1:t2 of $PANE_COUNT panes.
+// answers like herdr 0.9.5 for the commands OpenTab, DescribePane, LabelPane and
+// LabelTab use. Its panes run claude in tab w1:t2, shared by w1:p5 and w1:p6.
 func fakeHerdrBin(t *testing.T, workspaces string) (bin, log string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -84,7 +85,7 @@ case "$1 $2" in
 "tab create") echo '{"id":"x","result":{"type":"tab_created","tab":{"tab_id":"w1:t2"},"root_pane":{"pane_id":"w1:p5"}}}' ;;
 "workspace create") echo '{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w2"},"tab":{"tab_id":"w2:t1"},"root_pane":{"pane_id":"w2:p1"}}}' ;;
 "pane get") echo '{"id":"x","result":{"type":"pane_info","pane":{"pane_id":"'"$3"'","workspace_id":"w1","tab_id":"w1:t2","agent":"claude"}}}' ;;
-"tab get") echo '{"id":"x","result":{"type":"tab_info","tab":{"tab_id":"'"$3"'","pane_count":'"$PANE_COUNT"'}}}' ;;
+"pane list") echo '{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w1:p4","tab_id":"w1:t1"},{"pane_id":"w1:p5","tab_id":"w1:t2"},{"pane_id":"w1:p6","tab_id":"w1:t2"}]}}' ;;
 "tab rename") echo '{"id":"x","result":{"type":"tab_renamed"}}' ;;
 "pane rename") echo '{"id":"x","result":{"type":"pane_renamed"}}' ;;
 "agent start") echo '{"id":"x","error":{"code":"agent_start_timeout","message":"not ready"}}'; exit 1 ;;
@@ -190,7 +191,8 @@ func TestDescribePane(t *testing.T) {
 	t.Setenv("HERDR_SOCKET_PATH", "")
 	bin, _ := fakeHerdrBin(t, `[{"workspace_id":"w0","label":"misc"},{"workspace_id":"w1","label":"app PRs"}]`)
 	got, err := CLI{Bin: bin}.DescribePane(context.Background(), "w1:p5")
-	if err != nil || got != (PaneInfo{Workspace: "app PRs", Agent: "claude"}) {
+	want := PaneInfo{Workspace: "app PRs", Agent: "claude", TabPanes: []string{"w1:p5", "w1:p6"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
@@ -199,29 +201,30 @@ func TestDescribePaneKeepsTheAgentWhenTheWorkspaceIsUnknown(t *testing.T) {
 	t.Setenv("HERDR_SOCKET_PATH", "")
 	bin, _ := fakeHerdrBin(t, `[{"workspace_id":"w0","label":"misc"}]`)
 	got, err := CLI{Bin: bin}.DescribePane(context.Background(), "w1:p5")
-	if err == nil || got != (PaneInfo{Agent: "claude"}) {
+	if err == nil || got.Agent != "claude" || got.Workspace != "" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }
 
-func TestLabelPaneRenamesTheTabOnlyForALonePane(t *testing.T) {
-	for _, c := range []struct {
-		panes, rename string
-	}{
-		{"1", "|tab rename w1:t2 acme/app#7"},
-		{"2", "|pane rename w1:p5 acme/app#7"},
-	} {
-		t.Run(c.panes+" panes", func(t *testing.T) {
-			t.Setenv("HERDR_SOCKET_PATH", "")
-			t.Setenv("PANE_COUNT", c.panes)
-			bin, log := fakeHerdrBin(t, `[]`)
-			if err := (CLI{Bin: bin}).LabelPane(context.Background(), "w1:p5", "acme/app#7"); err != nil {
-				t.Fatal(err)
-			}
-			want := []string{"|pane get w1:p5", "|tab get w1:t2", c.rename}
-			if got := readCalls(t, log); !slices.Equal(got, want) {
-				t.Fatalf("calls %q", got)
-			}
-		})
+func TestLabelPaneRenamesThePane(t *testing.T) {
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	bin, log := fakeHerdrBin(t, `[]`)
+	if err := (CLI{Bin: bin}).LabelPane(context.Background(), "w1:p5", "acme/app#7"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readCalls(t, log); !slices.Equal(got, []string{"|pane rename w1:p5 acme/app#7"}) {
+		t.Fatalf("calls %q", got)
+	}
+}
+
+func TestLabelTabRenamesThePanesTab(t *testing.T) {
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	bin, log := fakeHerdrBin(t, `[]`)
+	if err := (CLI{Bin: bin}).LabelTab(context.Background(), "w1:p5", "acme/app#3, acme/app#7"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"|pane get w1:p5", "|tab rename w1:t2 acme/app#3, acme/app#7"}
+	if got := readCalls(t, log); !slices.Equal(got, want) {
+		t.Fatalf("calls %q", got)
 	}
 }

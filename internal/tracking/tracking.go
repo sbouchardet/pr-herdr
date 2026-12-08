@@ -35,8 +35,9 @@ type Panes interface {
 	OpenTab(ctx context.Context, session, workspace, label, cwd string) (paneID string, err error)
 	SetTitle(ctx context.Context, session, paneID, title string) error
 	DescribePane(ctx context.Context, session, paneID string) (PaneInfo, error)
-	// LabelPane labels the pane's tab when the pane is the tab's only one, else the pane.
 	LabelPane(ctx context.Context, session, paneID, label string) error
+	// LabelTab renames the tab paneID is in.
+	LabelTab(ctx context.Context, session, paneID, label string) error
 	StartAgent(ctx context.Context, session, paneID, name, kind string) error
 	PromptAgent(ctx context.Context, session, paneID, text string) error
 }
@@ -44,7 +45,8 @@ type Panes interface {
 // PaneInfo is what Panes.DescribePane reads about a pane.
 type PaneInfo struct {
 	Workspace string
-	Agent     string // "" = no agent runs in the pane
+	Agent     string   // "" = no agent runs in the pane
+	TabPanes  []string // panes of the pane's tab, the pane included; nil = unknown
 }
 
 // Location is the pane a tracked PR is linked to.
@@ -154,6 +156,7 @@ func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, t
 	}
 	var left *Location
 	var settled bool
+	var tabLabel string
 	err = t.Store.Update(func(st *state.State) error {
 		e, ok := st.PRs[key]
 		if !ok {
@@ -165,6 +168,7 @@ func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, t
 			left = &Location{Session: e.Session, PaneID: e.PaneID}
 		}
 		e.Source, e.PaneID, e.Session, e.Workspace, e.PaneTitle = state.SourceManual, to.PaneID, to.Session, pane.Workspace, line
+		tabLabel = strings.Join(keysIn(st, pane.TabPanes, to.Session), ", ")
 		return nil
 	})
 	if err != nil {
@@ -178,9 +182,7 @@ func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, t
 	if settled {
 		return res, nil
 	}
-	if err := t.Panes.LabelPane(ctx, to.Session, to.PaneID, key); err != nil {
-		t.Log.Warn("label the pane", "pr", key, "session", to.Session, "pane", to.PaneID, "err", err)
-	}
+	t.label(ctx, key, to, len(pane.TabPanes), tabLabel)
 	return t.brief(ctx, key, snap, t.Cfg.DestinationFor(snap.Repo), atShell, res)
 }
 
@@ -266,6 +268,37 @@ func (t *Tracking) Untrack(ctx context.Context, sel Selection) ([]string, error)
 	}
 	sort.Strings(keys)
 	return keys, nil
+}
+
+func (t *Tracking) label(ctx context.Context, key string, to Target, tabPanes int, tabLabel string) {
+	switch tabPanes {
+	case 0:
+		return
+	case 1:
+		tabLabel = key
+	default:
+		if err := t.Panes.LabelPane(ctx, to.Session, to.PaneID, key); err != nil {
+			t.Log.Warn("label the pane", "pr", key, "session", to.Session, "pane", to.PaneID, "err", err)
+		}
+	}
+	if err := t.Panes.LabelTab(ctx, to.Session, to.PaneID, tabLabel); err != nil {
+		t.Log.Warn("label the tab", "pr", key, "session", to.Session, "pane", to.PaneID, "err", err)
+	}
+}
+
+func keysIn(st *state.State, panes []string, session string) []string {
+	var keys []string
+	for _, p := range panes {
+		var inPane []string
+		for k, e := range st.PRs {
+			if e.PaneID == p && sameSession(e.Session, session) {
+				inPane = append(inPane, k)
+			}
+		}
+		sort.Strings(inPane)
+		keys = append(keys, inPane...)
+	}
+	return keys
 }
 
 func trackable(s github.Snapshot) bool { return s.State == "OPEN" }

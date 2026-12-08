@@ -99,7 +99,7 @@ herdr starts the daemon (to start it by hand: `pr-herdr daemon start`).
 
 | Command | What it does | Without the daemon |
 |---|---|---|
-| `pr-herdr discover` | Opens the discover popup in herdr: the PRs the `[discover]` searches find, the tracked ones checked with their pane. Tracks the PRs you check, each in a new tab. `--ui` draws it in the current terminal. | works |
+| `pr-herdr discover` | Opens the discover popup in herdr: the open PRs the `[discover]` searches find, the tracked ones checked with their pane. Tracks the PRs you check, each in a new tab; `ctrl+c` while tracking closes after the current PR. `--ui` draws it in the current terminal. | works |
 | `pr-herdr track <pr>` | Tracks an open PR (`https://github.com/acme/app/pull/7` or `acme/app#7`) and links it to the current pane. A pane can track several PRs. Refuses merged or closed PRs. | fails |
 | `pr-herdr track <pr> --pane w1:p2` | Same, linked to another pane. | fails |
 | `pr-herdr untrack <pr>` | Stops tracking a PR. Its pane stays open, titled `⊘ untracked`. | works |

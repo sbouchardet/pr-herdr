@@ -93,7 +93,16 @@ applied to this responsibility only (the user's choice); the daemon and the
 poller are not restructured.
 
 - Use cases: `Discovery` implements `Discoverer` (`Suggest`); `Tracking`
-  implements `Tracker` (`Track`, `Untrack`).
+  implements `Tracker` (`Track`) and `Untracker` (`Untrack`). The discover
+  screen gets only `Discoverer` and `Tracker`.
+- `Track` returns a `TrackResult`: the PR's `Location` and which steps ran
+  (`AlreadyTracked`, `OpenedTab`, `AgentStarted`, `PromptSent`). An error with a
+  pane in the result means the PR is tracked and a later step (agent, prompt)
+  failed; the screen shows it as a warning, not a failure.
+- `Track` stores a PR under GitHub's spelling of its key (`Snapshot.Ref`), and
+  rechecks the entry under the state lock after opening a tab: a pane linked by
+  another process meanwhile wins, and the new tab is titled untracked. Linking a
+  PR to another pane titles the pane it leaves untracked.
 - Outbound ports: `PRSource` (`github.Client`), `TrackedStore`
   (`state.Store`), `Panes` (`herdr.Panes`). The core imports only `config`,
   `diff`, `github` and `state`.
@@ -110,9 +119,9 @@ tracked everything they found, opening a tab for PRs of a repo with a
 everything a search finds deserves a pane and an agent, so tracking is the
 user's choice.
 
-- The daemon runs no search. `pr-herdr discover` (a herdr popup) lists what the
-  searches find, from any repo (narrowing belongs in the query), and tracks
-  the PRs the user checks. `pr.discovered`, `place` and the baseline are gone.
+- The daemon runs no search. `pr-herdr discover` (a herdr popup) lists the open
+  PRs the searches find, from any repo (narrowing belongs in the query), and
+  tracks the PRs the user checks. `pr.discovered`, `place` and the baseline are gone.
 - **A tracked PR always has a pane.** `discover` opens a tab per PR; `track`
   links the current pane (`--no-pane` is gone). Closing the pane untracks the
   PR; `untrack` keeps the pane and titles it `⊘ untracked · <status>`.

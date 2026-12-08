@@ -130,6 +130,65 @@ func TestTrackIntoAPaneSharingItsTabLabelsThePaneAndListsTheTabsPRs(t *testing.T
 	}
 }
 
+func TestTrackIntoTheCallersPaneDefersTheAgent(t *testing.T) {
+	tr, store, panes := newTracking(t, appConfig, openPR("acme/app", 7))
+	panes.infos = map[string]PaneInfo{"w1:p2": {TabPanes: []string{"w1:p2"}}}
+	res, err := tr.Track(context.Background(), "acme/app#7", Target{PaneID: "w1:p2", DeferAgent: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := panes.kinds(); !slices.Equal(got, []string{"title", "tablabel"}) {
+		t.Fatalf("calls %v", panes.calls)
+	}
+	if !res.AgentDeferred || res.AgentStarted || res.PromptSent {
+		t.Errorf("result %+v", res)
+	}
+	if e := store.st.PRs["acme/app#7"]; e == nil || e.PaneID != "w1:p2" {
+		t.Fatalf("entry %+v", e)
+	}
+}
+
+func TestTrackDefersNothingWithoutAnAgentConfigured(t *testing.T) {
+	tr, _, _ := newTracking(t, "", openPR("acme/app", 7))
+	res, err := tr.Track(context.Background(), "acme/app#7", Target{PaneID: "w1:p2", DeferAgent: true})
+	if err != nil || res.AgentDeferred {
+		t.Fatalf("result %+v, %v", res, err)
+	}
+}
+
+func TestStartAgentBriefsThePRsPane(t *testing.T) {
+	pr := openPR("acme/app", 7)
+	tr, store, panes := newTracking(t, appConfig, pr)
+	store.st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p2", Session: "work", Workspace: "reviews", Snapshot: pr}
+	res, err := tr.StartAgent(context.Background(), "acme/app#7", Target{PaneID: "w1:p2", Session: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"agent | work | w1:p2 | app-7 | claude",
+		"prompt | work | w1:p2 | Review https://github.com/acme/app/pull/7 by marina",
+	}
+	if !slices.Equal(panes.calls, want) {
+		t.Fatalf("calls:\n%s", strings.Join(panes.calls, "\n"))
+	}
+	if res != (TrackResult{Location: Location{Session: "work", Workspace: "reviews", PaneID: "w1:p2"}, AgentStarted: true, PromptSent: true}) {
+		t.Errorf("result %+v", res)
+	}
+}
+
+func TestStartAgentRefusesAPRThatLeftThePane(t *testing.T) {
+	pr := openPR("acme/app", 7)
+	tr, store, panes := newTracking(t, appConfig, pr)
+	store.st.PRs["acme/app#7"] = &state.Entry{PaneID: "w3:p1", Session: "default", Snapshot: pr}
+	_, err := tr.StartAgent(context.Background(), "acme/app#7", Target{PaneID: "w1:p2", Session: "default"})
+	if err == nil || !strings.Contains(err.Error(), "no longer tracked in pane w1:p2") {
+		t.Fatalf("got %v", err)
+	}
+	if len(panes.calls) != 0 {
+		t.Fatalf("calls %v", panes.calls)
+	}
+}
+
 func TestTrackIntoAPaneHerdrCannotDescribeStartsNoAgent(t *testing.T) {
 	tr, _, panes := newTracking(t, appConfig, openPR("acme/app", 7))
 	panes.failDescribe = true

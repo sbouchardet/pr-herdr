@@ -70,8 +70,9 @@ func (l Location) String() string {
 
 // Target is where Track links a PR.
 type Target struct {
-	PaneID  string // "" = a new tab, from the repo's Destination
-	Session string // session of PaneID; "" = the caller's own
+	PaneID     string // "" = a new tab, from the repo's Destination
+	Session    string // session of PaneID; "" = the caller's own
+	DeferAgent bool   // link and label only; the agent and start_prompt wait for StartAgent
 }
 
 // Selection picks what Untrack removes.
@@ -89,6 +90,7 @@ type TrackResult struct {
 	OpenedTab      bool
 	AgentStarted   bool
 	PromptSent     bool
+	AgentDeferred  bool // Target.DeferAgent held back an agent or start_prompt: call StartAgent
 }
 
 // Tracker starts tracking PRs.
@@ -183,7 +185,32 @@ func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, t
 		return res, nil
 	}
 	t.label(ctx, key, to, len(pane.TabPanes), tabLabel)
-	return t.brief(ctx, key, snap, t.Cfg.DestinationFor(snap.Repo), atShell, res)
+	d := t.Cfg.DestinationFor(snap.Repo)
+	if to.DeferAgent {
+		res.AgentDeferred = d.Agent != ""
+		return res, nil
+	}
+	return t.brief(ctx, key, snap, d, atShell, res)
+}
+
+// StartAgent does what Track deferred for to.DeferAgent: it starts the
+// Destination's agent in the PR's pane unless one runs there, and sends
+// start_prompt. It fails if the PR is no longer tracked in to.PaneID.
+func (t *Tracking) StartAgent(ctx context.Context, key string, to Target) (TrackResult, error) {
+	st, err := t.Store.Read()
+	if err != nil {
+		return TrackResult{}, err
+	}
+	e, ok := st.PRs[key]
+	if !ok || e.PaneID != to.PaneID || !sameSession(e.Session, to.Session) || e.Snapshot == nil {
+		return TrackResult{}, fmt.Errorf("%s is no longer tracked in pane %s", key, to.PaneID)
+	}
+	pane, err := t.Panes.DescribePane(ctx, to.Session, to.PaneID)
+	if err != nil {
+		t.Log.Warn("describe the pane", "pr", key, "session", to.Session, "pane", to.PaneID, "err", err)
+	}
+	res := TrackResult{Location: Location{Session: e.Session, Workspace: e.Workspace, PaneID: e.PaneID}}
+	return t.brief(ctx, key, *e.Snapshot, t.Cfg.DestinationFor(e.Snapshot.Repo), err == nil && pane.Agent == "", res)
 }
 
 func (t *Tracking) openTab(ctx context.Context, key string, snap github.Snapshot) (TrackResult, error) {

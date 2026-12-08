@@ -22,6 +22,7 @@ import (
 	"github.com/sbouchardet/pr-herdr/internal/daemon"
 	"github.com/sbouchardet/pr-herdr/internal/diff"
 	"github.com/sbouchardet/pr-herdr/internal/github"
+	"github.com/sbouchardet/pr-herdr/internal/herdr"
 	"github.com/sbouchardet/pr-herdr/internal/poller"
 	"github.com/sbouchardet/pr-herdr/internal/tracking"
 	"github.com/sbouchardet/pr-herdr/internal/tui"
@@ -58,9 +59,18 @@ func trackCmd(e *env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, err := tr.Track(ctx, key, tracking.Target{PaneID: pane, Session: callerSession()})
+			own := pane == os.Getenv("HERDR_PANE_ID")
+			res, err := tr.Track(ctx, key, tracking.Target{PaneID: pane, Session: callerSession(), DeferAgent: own})
 			if err != nil {
 				return err
+			}
+			if res.AgentDeferred {
+				log, err := e.detach("track", "brief", key, "--pane", pane)
+				if err != nil {
+					return fmt.Errorf("tracking %s in pane %s, but launching its agent failed: %w", key, res.Location, err)
+				}
+				fmt.Fprintf(e.stdout, "tracking %s in pane %s; its agent starts once this command exits (log: %s)\n", key, res.Location, log)
+				return nil
 			}
 			switch {
 			case res.AlreadyTracked:
@@ -74,7 +84,64 @@ func trackCmd(e *env) *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&pane, "pane", "", "pane id (default: $HERDR_PANE_ID)")
+	c.AddCommand(trackBriefCmd(e))
 	return c
+}
+
+const (
+	paneFreeTimeout = 60 * time.Second
+	paneFreePoll    = 500 * time.Millisecond
+)
+
+// trackBriefCmd is what `track` launches detached when it links the PR to its own
+// pane: it starts the agent and sends start_prompt once the pane's shell is free.
+// Hidden: not for direct use.
+func trackBriefCmd(e *env) *cobra.Command {
+	var pane string
+	c := &cobra.Command{
+		Use:    "brief <pr>",
+		Hidden: true,
+		Args:   cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, key := cmd.Context(), args[0]
+			log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+			tr, err := e.newTracking(ctx, log)
+			if err == nil {
+				to := tracking.Target{PaneID: pane, Session: callerSession()}
+				err = whilePaneBusy(ctx, paneFreeTimeout, paneFreePoll, func() error {
+					_, err := tr.StartAgent(ctx, key, to)
+					return err
+				})
+			}
+			if err != nil {
+				log.Error("track.brief-failed", "pr", key, "pane", pane, "err", err)
+				_ = e.herdr.Notify(ctx, "PR Herdr", fmt.Sprintf("%s: %v", key, err))
+				return err
+			}
+			log.Info("track.briefed", "pr", key, "pane", pane)
+			return nil
+		},
+	}
+	c.Flags().StringVar(&pane, "pane", "", "pane the PR is tracked in")
+	_ = c.MarkFlagRequired("pane")
+	return c
+}
+
+func whilePaneBusy(ctx context.Context, timeout, poll time.Duration, try func() error) error {
+	deadline := time.After(timeout)
+	for {
+		err := try()
+		if !errors.Is(err, herdr.ErrPaneBusy) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-deadline:
+			return fmt.Errorf("the pane's shell wasn't free within %s: %w", timeout, err)
+		case <-time.After(poll):
+		}
+	}
 }
 
 func untrackCmd(e *env) *cobra.Command {

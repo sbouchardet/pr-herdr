@@ -3,6 +3,7 @@ package herdr
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -88,7 +89,7 @@ case "$1 $2" in
 "pane list") echo '{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w1:p4","tab_id":"w1:t1"},{"pane_id":"w1:p5","tab_id":"w1:t2"},{"pane_id":"w1:p6","tab_id":"w1:t2"}]}}' ;;
 "tab rename") echo '{"id":"x","result":{"type":"tab_renamed"}}' ;;
 "pane rename") echo '{"id":"x","result":{"type":"pane_renamed"}}' ;;
-"agent start") echo '{"id":"x","error":{"code":"agent_start_timeout","message":"not ready"}}'; exit 1 ;;
+"agent start") echo '{"id":"x","error":{"code":"'"${AGENT_START_CODE:-agent_start_timeout}"'","message":"not ready"}}'; exit 1 ;;
 esac
 `
 	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
@@ -203,6 +204,18 @@ func TestDescribePaneKeepsTheAgentWhenTheWorkspaceIsUnknown(t *testing.T) {
 	got, err := CLI{Bin: bin}.DescribePane(context.Background(), "w1:p5")
 	if err == nil || got.Agent != "claude" || got.Workspace != "" {
 		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+func TestStartAgentInABusyPaneIsErrPaneBusy(t *testing.T) {
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	for code, busy := range map[string]bool{"agent_pane_busy": true, "agent_start_timeout": false} {
+		t.Setenv("AGENT_START_CODE", code)
+		bin, _ := fakeHerdrBin(t, `[]`)
+		err := CLI{Bin: bin}.StartAgent(context.Background(), "w1:p5", "app-7", "claude")
+		if err == nil || errors.Is(err, ErrPaneBusy) != busy {
+			t.Errorf("%s: got %v", code, err)
+		}
 	}
 }
 

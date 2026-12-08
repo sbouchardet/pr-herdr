@@ -10,6 +10,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -46,6 +47,9 @@ type Client interface {
 	// In returns a client for a named herdr session ("" = this client's own).
 	In(session string) Client
 }
+
+// ErrPaneBusy means the pane is not at a free shell prompt (herdr's agent_pane_busy).
+var ErrPaneBusy = errors.New("pane is not a free shell")
 
 // CLI implements Client with the herdr executable.
 type CLI struct {
@@ -94,6 +98,8 @@ func (c CLI) call(ctx context.Context, timeout time.Duration, args ...string) (j
 	}
 	jsonErr := json.Unmarshal(out, &resp)
 	switch {
+	case jsonErr == nil && resp.Error != nil && resp.Error.Code == "agent_pane_busy":
+		return nil, fmt.Errorf("herdr %s: %w: %s", name, ErrPaneBusy, resp.Error.Message)
 	case jsonErr == nil && resp.Error != nil:
 		return nil, fmt.Errorf("herdr %s: %s: %s", name, resp.Error.Code, resp.Error.Message)
 	case err != nil:

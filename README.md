@@ -28,7 +28,9 @@ GitHub. Faster iterations, without watching the PR page.
     PR to that pane, names the tab after the PR (when the tab has other panes,
     the pane gets the PR's name and the tab lists its panes' PRs, separated by
     commas), and starts the agent and sends `start_prompt` like
-    discover does. In a pane that already tracks another PR, the PR gets a new
+    discover does. In the pane `track` runs in, the agent starts once the
+    command exits and the shell is free (errors: `track.log` in the state
+    dir, and a herdr notification). In a pane that already tracks another PR, the PR gets a new
     tab instead, as in discover.
 - A tracked PR shows its status as its pane's title, and its events can send a
   prompt to the pane's agent. Untracking a PR leaves its pane open, titled

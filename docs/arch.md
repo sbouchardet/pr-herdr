@@ -63,12 +63,13 @@ the herdr client.
 
 ### State, config and token
 
-- The state (`state.json`, daemon files, `discover.log`) lives in `~/.local/state/pr-herdr`
+- The state (`state.json`, daemon files, `discover.log`, `track.log`) lives in `~/.local/state/pr-herdr`
   (`PR_HERDR_STATE_DIR` overrides it). It **ignores `HERDR_PLUGIN_STATE_DIR` on
   purpose**: `track` runs in pane shells, which lack the plugin env vars, and must
   share the state with the daemon. Every write goes through `Store.Update` (flock
   and atomic rename); GitHub calls stay outside the lock. `discover` logs to
-  `discover.log` there, because stderr would draw over its screen.
+  `discover.log` there, because stderr would draw over its screen; the agent
+  step `track` leaves to a detached process logs to `track.log`.
 - The config dir is **always herdr's**: `HERDR_PLUGIN_CONFIG_DIR`, else what
   `herdr plugin config-dir pr-herdr` answers, else the same path built with
   herdr's rule (`$XDG_CONFIG_HOME/herdr/plugins/config/pr-herdr`). Never a
@@ -151,6 +152,19 @@ user's choice.
   tell the agent what to do.
 - Per-event prompts live in rules (`[[repos.rules]]`); there's no separate
   prompts table.
+
+### The agent of `track`'s own pane
+
+`track` runs in the pane it links, so that pane's shell isn't free until the
+command exits: herdr answers `agent start` with `agent_pane_busy`
+(`herdr.ErrPaneBusy`). For its own pane, `track` passes `Target.DeferAgent`:
+`Track` links and labels and returns `AgentDeferred`, and `track` launches
+`pr-herdr track brief <pr> --pane <id>` detached (`Setsid`, as `daemon start`
+does). That process retries `Tracking.StartAgent` while herdr answers
+`agent_pane_busy` (every 500 ms, up to 60 s): it checks that the PR is still
+in the pane, starts the agent unless one runs there, and sends `start_prompt`.
+A failure goes to `track.log` and a herdr notification. `track --pane` with
+another pane, and discover's new tabs, do the agent step in-process.
 
 ### Plugin manifest
 

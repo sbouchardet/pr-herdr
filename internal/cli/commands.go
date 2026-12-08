@@ -55,11 +55,11 @@ func trackCmd(e *env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			loc, err := tr.Track(ctx, key, tracking.Target{PaneID: pane, Session: callerSession()})
+			res, err := tr.Track(ctx, key, tracking.Target{PaneID: pane, Session: callerSession()})
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(e.stdout, "tracking %s in pane %s\n", key, loc)
+			fmt.Fprintf(e.stdout, "tracking %s in pane %s\n", key, res.Location)
 			return nil
 		},
 	}

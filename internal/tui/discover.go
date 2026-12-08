@@ -32,7 +32,7 @@ const (
 type job struct {
 	s    tracking.Suggestion
 	done bool
-	loc  tracking.Location
+	res  tracking.TrackResult
 	err  error
 }
 
@@ -64,7 +64,7 @@ type loadedMsg struct {
 }
 
 type trackedMsg struct {
-	loc tracking.Location
+	res tracking.TrackResult
 	err error
 }
 
@@ -234,17 +234,17 @@ func (m model) startTracking() (tea.Model, tea.Cmd) {
 func (m model) trackNext() tea.Cmd {
 	key := m.jobs[m.jobIdx].s.Key
 	return func() tea.Msg {
-		loc, err := m.tracker.Track(m.ctx, key, tracking.Target{})
-		return trackedMsg{loc, err}
+		res, err := m.tracker.Track(m.ctx, key, tracking.Target{})
+		return trackedMsg{res, err}
 	}
 }
 
 func (m model) tracked(msg trackedMsg) (tea.Model, tea.Cmd) {
 	m.jobs = append([]job(nil), m.jobs...)
 	j := &m.jobs[m.jobIdx]
-	j.done, j.loc, j.err = true, msg.loc, msg.err
-	if msg.err == nil {
-		m.markTracked(j.s.Key, msg.loc)
+	j.done, j.res, j.err = true, msg.res, msg.err
+	if msg.res.Location.PaneID != "" {
+		m.markTracked(j.s.Key, msg.res.Location)
 	}
 	m.jobIdx++
 	if m.jobIdx < len(m.jobs) {

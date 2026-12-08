@@ -81,6 +81,8 @@ type fakePanes struct {
 	failTitle  bool
 	onOpen     func()
 	workspaces map[string]string
+	failAgent  bool
+	failPrompt bool
 }
 
 func (p *fakePanes) PaneWorkspace(_ context.Context, _, pane string) (string, error) {
@@ -111,11 +113,17 @@ func (p *fakePanes) SetTitle(_ context.Context, session, pane, title string) err
 
 func (p *fakePanes) StartAgent(_ context.Context, session, pane, name, kind string) error {
 	p.record("agent", session, pane, name, kind)
+	if p.failAgent {
+		return errors.New("agent_start_timeout")
+	}
 	return nil
 }
 
 func (p *fakePanes) PromptAgent(_ context.Context, session, pane, text string) error {
 	p.record("prompt", session, pane, text)
+	if p.failPrompt {
+		return errors.New("agent_blocked")
+	}
 	return nil
 }
 

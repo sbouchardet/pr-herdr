@@ -71,9 +71,19 @@ type Selection struct {
 	Session string // session of PaneID; "" and "default" are the same one
 }
 
+// TrackResult is what Track did: where the PR is tracked and which steps ran.
+// With an error and a Location.PaneID, the PR is tracked but a later step failed.
+type TrackResult struct {
+	Location       Location
+	AlreadyTracked bool // the PR keeps the pane it had; nothing was opened or started
+	OpenedTab      bool
+	AgentStarted   bool
+	PromptSent     bool
+}
+
 // Tracker starts and stops tracking PRs.
 type Tracker interface {
-	Track(ctx context.Context, key string, to Target) (Location, error)
+	Track(ctx context.Context, key string, to Target) (TrackResult, error)
 	Untrack(ctx context.Context, sel Selection) ([]string, error)
 }
 
@@ -96,16 +106,16 @@ type Tracking struct {
 // Destination, starts the agent and sends start_prompt. A PR already tracked
 // keeps its pane unless to names one. The PR is stored under GitHub's spelling
 // of its key, whatever case key has.
-func (t *Tracking) Track(ctx context.Context, key string, to Target) (Location, error) {
+func (t *Tracking) Track(ctx context.Context, key string, to Target) (TrackResult, error) {
 	snap, err := t.GH.FetchPR(ctx, key)
 	if err != nil {
-		return Location{}, err
+		return TrackResult{}, err
 	}
 	if snap == nil {
-		return Location{}, fmt.Errorf("%s not found (or no access with your GitHub token)", key)
+		return TrackResult{}, fmt.Errorf("%s not found (or no access with your GitHub token)", key)
 	}
 	if snap.State != "OPEN" {
-		return Location{}, fmt.Errorf("%s is %s; only open PRs can be tracked", key, strings.ToLower(snap.State))
+		return TrackResult{}, fmt.Errorf("%s is %s; only open PRs can be tracked", key, strings.ToLower(snap.State))
 	}
 	key = snap.Ref()
 	if to.PaneID != "" {
@@ -113,15 +123,15 @@ func (t *Tracking) Track(ctx context.Context, key string, to Target) (Location, 
 	}
 	st, err := t.Store.Read()
 	if err != nil {
-		return Location{}, err
+		return TrackResult{}, err
 	}
 	if e, ok := st.PRs[key]; ok && e.PaneID != "" {
-		return Location{Session: e.Session, Workspace: e.Workspace, PaneID: e.PaneID}, nil
+		return TrackResult{Location: Location{Session: e.Session, Workspace: e.Workspace, PaneID: e.PaneID}, AlreadyTracked: true}, nil
 	}
 	return t.openTab(ctx, key, *snap)
 }
 
-func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, to Target) (Location, error) {
+func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, to Target) (TrackResult, error) {
 	line := diff.StatusLine(snap)
 	workspace, err := t.Panes.PaneWorkspace(ctx, to.Session, to.PaneID)
 	if err != nil {
@@ -141,25 +151,25 @@ func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, t
 		return nil
 	})
 	if err != nil {
-		return Location{}, err
+		return TrackResult{}, err
 	}
 	t.setTitle(ctx, key, to.Session, to.PaneID, line)
 	if left != nil {
 		t.setTitle(ctx, key, left.Session, left.PaneID, UntrackedTitlePrefix+line)
 	}
-	return Location{Session: to.Session, Workspace: workspace, PaneID: to.PaneID}, nil
+	return TrackResult{Location: Location{Session: to.Session, Workspace: workspace, PaneID: to.PaneID}}, nil
 }
 
-func (t *Tracking) openTab(ctx context.Context, key string, snap github.Snapshot) (Location, error) {
+func (t *Tracking) openTab(ctx context.Context, key string, snap github.Snapshot) (TrackResult, error) {
 	d := t.Cfg.DestinationFor(snap.Repo)
 	if d.Workspace == "" {
-		return Location{}, fmt.Errorf("%s: %w", key, ErrNoWorkspace)
+		return TrackResult{}, fmt.Errorf("%s: %w", key, ErrNoWorkspace)
 	}
 	pane, err := t.Panes.OpenTab(ctx, d.Session, d.Workspace, key, d.Cwd)
 	if err != nil {
-		return Location{}, fmt.Errorf("open a tab for %s: %w", key, err)
+		return TrackResult{}, fmt.Errorf("open a tab for %s: %w", key, err)
 	}
-	loc := Location{Session: d.Session, Workspace: d.Workspace, PaneID: pane}
+	res := TrackResult{Location: Location{Session: d.Session, Workspace: d.Workspace, PaneID: pane}, OpenedTab: true}
 	line := diff.StatusLine(snap)
 	var earlier *Location
 	err = t.Store.Update(func(st *state.State) error {
@@ -175,27 +185,29 @@ func (t *Tracking) openTab(ctx context.Context, key string, snap github.Snapshot
 	})
 	if err != nil {
 		t.setTitle(ctx, key, d.Session, pane, UntrackedTitlePrefix+line)
-		return Location{}, fmt.Errorf("%s: opened %s but saving the state failed: %w", key, pane, err)
+		return TrackResult{}, fmt.Errorf("%s: opened %s but saving the state failed: %w", key, pane, err)
 	}
 	if earlier != nil {
 		t.setTitle(ctx, key, d.Session, pane, UntrackedTitlePrefix+line)
-		return *earlier, nil
+		return TrackResult{Location: *earlier, AlreadyTracked: true}, nil
 	}
 	t.setTitle(ctx, key, d.Session, pane, line)
 	if d.Agent == "" {
-		return loc, nil
+		return res, nil
 	}
 	if err := t.Panes.StartAgent(ctx, d.Session, pane, agentName(snap), d.Agent); err != nil {
-		return loc, fmt.Errorf("tracking %s in %s, but starting %s failed: %w", key, loc, d.Agent, err)
+		return res, fmt.Errorf("tracking %s in %s, but starting %s failed: %w", key, res.Location, d.Agent, err)
 	}
+	res.AgentStarted = true
 	if d.StartPrompt == "" {
-		return loc, nil
+		return res, nil
 	}
 	prompt := diff.Render(d.StartPrompt, "", diff.Vars(diff.Event{Key: key, Actor: snap.Author}, snap, pane))
 	if err := t.Panes.PromptAgent(ctx, d.Session, pane, prompt); err != nil {
-		return loc, fmt.Errorf("tracking %s in %s, but sending start_prompt failed: %w", key, loc, err)
+		return res, fmt.Errorf("tracking %s in %s, but sending start_prompt failed: %w", key, res.Location, err)
 	}
-	return loc, nil
+	res.PromptSent = true
+	return res, nil
 }
 
 // Untrack stops tracking the selected PRs and returns their keys, sorted. Their

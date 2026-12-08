@@ -294,9 +294,12 @@ func (m model) viewTracking(head string, w int) string {
 	for i, j := range m.jobs {
 		var mark, msg string
 		switch {
-		case j.done && j.err != nil:
+		case j.done && j.res.Location.PaneID == "" && j.err != nil:
 			failed++
 			mark, msg = styleBad.Render("✗"), styleBad.Render(oneLine(j.err.Error()))
+		case j.done && j.err != nil:
+			ok++
+			mark, msg = styleWarn.Render("!"), styleWarn.Render(oneLine(j.err.Error()))
 		case j.done:
 			ok++
 			mark, msg = styleOK.Render("✓"), trackedLine(j)
@@ -318,13 +321,16 @@ func (m model) viewTracking(head string, w int) string {
 }
 
 func trackedLine(j job) string {
-	d := j.s.Destination
-	parts := []string{fmt.Sprintf("opened tab %s in %s", j.loc.PaneID, j.loc.Workspace)}
-	if d.Agent != "" {
-		parts = append(parts, "started "+d.Agent)
-		if d.StartPrompt != "" {
-			parts = append(parts, "sent the start prompt")
-		}
+	r := j.res
+	if r.AlreadyTracked {
+		return "already tracked in " + r.Location.String()
+	}
+	parts := []string{"opened tab " + r.Location.String()}
+	if r.AgentStarted {
+		parts = append(parts, "started "+j.s.Destination.Agent)
+	}
+	if r.PromptSent {
+		parts = append(parts, "sent the start prompt")
 	}
 	return strings.Join(parts, " · ")
 }

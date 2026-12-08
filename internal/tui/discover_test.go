@@ -18,17 +18,25 @@ import (
 type fakeTracker struct {
 	tracked []string
 	fail    map[string]error
+	results map[string]tracking.TrackResult
 }
 
-func (f *fakeTracker) Track(_ context.Context, key string, to tracking.Target) (tracking.Location, error) {
+func (f *fakeTracker) Track(_ context.Context, key string, to tracking.Target) (tracking.TrackResult, error) {
 	if to != (tracking.Target{}) {
-		return tracking.Location{}, errors.New("discover must track into a new tab")
+		return tracking.TrackResult{}, errors.New("discover must track into a new tab")
 	}
 	f.tracked = append(f.tracked, key)
-	if err := f.fail[key]; err != nil {
-		return tracking.Location{}, err
+	res, ok := f.results[key]
+	if !ok {
+		res = tracking.TrackResult{
+			Location:  tracking.Location{Session: "default", Workspace: "PRs", PaneID: "w9:p1"},
+			OpenedTab: true, AgentStarted: true,
+		}
 	}
-	return tracking.Location{Session: "default", Workspace: "PRs", PaneID: "w9:p1"}, nil
+	if err := f.fail[key]; err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 func (f *fakeTracker) Untrack(context.Context, tracking.Selection) ([]string, error) {
@@ -143,7 +151,10 @@ func TestConfirmTracksEachCheckedPR(t *testing.T) {
 }
 
 func TestFailedTrackShowsErrorAndOthersContinue(t *testing.T) {
-	tr := &fakeTracker{fail: map[string]error{"acme/app#7": errors.New("acme/app#7 is merged; only open PRs can be tracked")}}
+	tr := &fakeTracker{
+		fail:    map[string]error{"acme/app#7": errors.New("acme/app#7 is merged; only open PRs can be tracked")},
+		results: map[string]tracking.TrackResult{"acme/app#7": {}},
+	}
 	m := loaded(t, tr, suggestion("acme/app", 7, "Fix", nil), suggestion("other/lib", 3, "Bump", nil))
 	m, _ = press(m, "a", "enter")
 	m, cmd := press(m, "enter")
@@ -191,5 +202,40 @@ func TestNarrowPopupFitsTheScreen(t *testing.T) {
 		if w := lipgloss.Width(l); w > 70 {
 			t.Fatalf("line of width %d: %q", w, l)
 		}
+	}
+}
+
+func TestAgentFailureStillCountsAsTracked(t *testing.T) {
+	tr := &fakeTracker{
+		fail: map[string]error{"acme/app#7": errors.New("tracking acme/app#7 in PRs · w9:p1, but starting claude failed: timeout")},
+		results: map[string]tracking.TrackResult{"acme/app#7": {
+			Location: tracking.Location{Session: "default", Workspace: "PRs", PaneID: "w9:p1"}, OpenedTab: true,
+		}},
+	}
+	m := loaded(t, tr, suggestion("acme/app", 7, "Fix", nil))
+	m, _ = press(m, "space", "enter")
+	m, cmd := press(m, "enter")
+	m = drain(t, m, cmd)
+	view := m.View()
+	if !strings.Contains(view, "1 tracked") || strings.Contains(view, "failed,") || strings.Contains(view, "1 failed") ||
+		!strings.Contains(view, "starting claude failed") || strings.Contains(view, "started claude") {
+		t.Fatalf("view:\n%s", view)
+	}
+	if m.items[0].Tracked == nil || m.items[0].Tracked.PaneID != "w9:p1" {
+		t.Fatalf("item %+v", m.items[0])
+	}
+}
+
+func TestAlreadyTrackedPRSaysWhere(t *testing.T) {
+	tr := &fakeTracker{results: map[string]tracking.TrackResult{"acme/app#7": {
+		Location: tracking.Location{Session: "default", Workspace: "reviews", PaneID: "w5:p5"}, AlreadyTracked: true,
+	}}}
+	m := loaded(t, tr, suggestion("acme/app", 7, "Fix", nil))
+	m, _ = press(m, "space", "enter")
+	m, cmd := press(m, "enter")
+	m = drain(t, m, cmd)
+	view := m.View()
+	if !strings.Contains(view, "already tracked in reviews · w5:p5") || strings.Contains(view, "opened tab") {
+		t.Fatalf("view:\n%s", view)
 	}
 }

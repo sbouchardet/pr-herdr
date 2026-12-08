@@ -36,7 +36,7 @@ func TestTrackNewTabUsesDestinationAndSendsStartPrompt(t *testing.T) {
 	pr := openPR("acme/app", 7)
 	tr, store, panes := newTracking(t, appConfig, pr)
 
-	loc, err := tr.Track(context.Background(), "acme/app#7", Target{})
+	res, err := tr.Track(context.Background(), "acme/app#7", Target{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +49,11 @@ func TestTrackNewTabUsesDestinationAndSendsStartPrompt(t *testing.T) {
 	if !slices.Equal(panes.calls, want) {
 		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(panes.calls, "\n"), strings.Join(want, "\n"))
 	}
-	if loc != (Location{Session: "default", Workspace: "app PRs", PaneID: "w1:p1"}) {
-		t.Errorf("location %+v", loc)
+	if res != (TrackResult{
+		Location:  Location{Session: "default", Workspace: "app PRs", PaneID: "w1:p1"},
+		OpenedTab: true, AgentStarted: true, PromptSent: true,
+	}) {
+		t.Errorf("result %+v", res)
 	}
 	e := store.st.PRs["acme/app#7"]
 	if e == nil || e.Source != state.SourceDiscovered || e.PaneID != "w1:p1" || e.Session != "default" ||
@@ -71,15 +74,15 @@ func TestTrackNewTabWithoutStartPromptStartsIdleAgent(t *testing.T) {
 
 func TestTrackIntoPaneSendsNoPrompt(t *testing.T) {
 	tr, store, panes := newTracking(t, appConfig, openPR("acme/app", 7))
-	loc, err := tr.Track(context.Background(), "acme/app#7", Target{PaneID: "w1:p2"})
+	res, err := tr.Track(context.Background(), "acme/app#7", Target{PaneID: "w1:p2"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := panes.kinds(); !slices.Equal(got, []string{"title"}) {
 		t.Fatalf("calls %v", panes.calls)
 	}
-	if loc.PaneID != "w1:p2" {
-		t.Errorf("location %+v", loc)
+	if res.Location.PaneID != "w1:p2" {
+		t.Errorf("location %+v", res.Location)
 	}
 	if e := store.st.PRs["acme/app#7"]; e == nil || e.Source != state.SourceManual || e.PaneID != "w1:p2" {
 		t.Fatalf("entry %+v", e)
@@ -90,12 +93,12 @@ func TestTrackAlreadyTrackedReturnsItsLocation(t *testing.T) {
 	tr, store, panes := newTracking(t, appConfig, openPR("acme/app", 7))
 	store.st.PRs["acme/app#7"] = &state.Entry{PaneID: "w2:p1", Session: "default", Workspace: "app PRs", Source: state.SourceDiscovered}
 
-	loc, err := tr.Track(context.Background(), "acme/app#7", Target{})
+	res, err := tr.Track(context.Background(), "acme/app#7", Target{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loc != (Location{Session: "default", Workspace: "app PRs", PaneID: "w2:p1"}) {
-		t.Errorf("location %+v", loc)
+	if res != (TrackResult{Location: Location{Session: "default", Workspace: "app PRs", PaneID: "w2:p1"}, AlreadyTracked: true}) {
+		t.Errorf("result %+v", res)
 	}
 	if len(panes.calls) != 0 {
 		t.Fatalf("calls %v", panes.calls)
@@ -258,15 +261,15 @@ func TestTrackKeepsALinkMadeWhileTheTabOpened(t *testing.T) {
 			return nil
 		})
 	}
-	loc, err := tr.Track(context.Background(), "acme/app#7", Target{})
+	res, err := tr.Track(context.Background(), "acme/app#7", Target{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if e := store.st.PRs["acme/app#7"]; e.PaneID != "w5:p5" || e.Session != "work" {
 		t.Fatalf("entry %+v", e)
 	}
-	if loc != (Location{Session: "work", PaneID: "w5:p5"}) {
-		t.Errorf("location %+v", loc)
+	if res != (TrackResult{Location: Location{Session: "work", PaneID: "w5:p5"}, AlreadyTracked: true}) {
+		t.Errorf("result %+v", res)
 	}
 	want := []string{
 		"open | default | app PRs | acme/app#7 | /src/app",
@@ -326,14 +329,44 @@ func TestRelinkToTheSamePaneKeepsItsTitle(t *testing.T) {
 func TestTrackIntoPaneRecordsItsWorkspace(t *testing.T) {
 	tr, store, panes := newTracking(t, appConfig, openPR("acme/app", 7))
 	panes.workspaces = map[string]string{"w1:p2": "reviews"}
-	loc, err := tr.Track(context.Background(), "acme/app#7", Target{PaneID: "w1:p2", Session: "default"})
+	res, err := tr.Track(context.Background(), "acme/app#7", Target{PaneID: "w1:p2", Session: "default"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loc != (Location{Session: "default", Workspace: "reviews", PaneID: "w1:p2"}) {
-		t.Errorf("location %+v", loc)
+	if res.Location != (Location{Session: "default", Workspace: "reviews", PaneID: "w1:p2"}) {
+		t.Errorf("location %+v", res.Location)
 	}
 	if e := store.st.PRs["acme/app#7"]; e.Workspace != "reviews" {
 		t.Fatalf("entry %+v", e)
+	}
+}
+
+func TestAgentFailureKeepsThePRTracked(t *testing.T) {
+	tr, store, panes := newTracking(t, appConfig, openPR("acme/app", 7))
+	panes.failAgent = true
+	res, err := tr.Track(context.Background(), "acme/app#7", Target{})
+	if err == nil || !strings.Contains(err.Error(), "starting claude failed") {
+		t.Fatalf("got %v", err)
+	}
+	if res != (TrackResult{Location: Location{Session: "default", Workspace: "app PRs", PaneID: "w1:p1"}, OpenedTab: true}) {
+		t.Errorf("result %+v", res)
+	}
+	if got := panes.kinds(); !slices.Equal(got, []string{"open", "title", "agent"}) {
+		t.Errorf("calls %v", panes.calls)
+	}
+	if e := store.st.PRs["acme/app#7"]; e == nil || e.PaneID != "w1:p1" {
+		t.Fatalf("entry %+v", e)
+	}
+}
+
+func TestPromptFailureReportsTheStartedAgent(t *testing.T) {
+	tr, _, panes := newTracking(t, appConfig, openPR("acme/app", 7))
+	panes.failPrompt = true
+	res, err := tr.Track(context.Background(), "acme/app#7", Target{})
+	if err == nil || !strings.Contains(err.Error(), "sending start_prompt failed") {
+		t.Fatalf("got %v", err)
+	}
+	if !res.OpenedTab || !res.AgentStarted || res.PromptSent || res.Location.PaneID != "w1:p1" {
+		t.Errorf("result %+v", res)
 	}
 }

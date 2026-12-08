@@ -151,8 +151,8 @@ type failedSetup struct{ err error }
 
 func (f failedSetup) Suggest(context.Context) ([]tracking.Suggestion, error) { return nil, f.err }
 
-func (f failedSetup) Track(context.Context, string, tracking.Target) (tracking.Location, error) {
-	return tracking.Location{}, f.err
+func (f failedSetup) Track(context.Context, string, tracking.Target) (tracking.TrackResult, error) {
+	return tracking.TrackResult{}, f.err
 }
 
 func (f failedSetup) Untrack(context.Context, tracking.Selection) ([]string, error) {

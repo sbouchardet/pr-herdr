@@ -39,10 +39,6 @@ func (f *fakeTracker) Track(_ context.Context, key string, to tracking.Target) (
 	return res, nil
 }
 
-func (f *fakeTracker) Untrack(context.Context, tracking.Selection) ([]string, error) {
-	return nil, errors.New("not used by discover")
-}
-
 type fakeDiscoverer struct{}
 
 func (fakeDiscoverer) Suggest(context.Context) ([]tracking.Suggestion, error) { return nil, nil }

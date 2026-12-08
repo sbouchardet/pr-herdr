@@ -81,9 +81,13 @@ type TrackResult struct {
 	PromptSent     bool
 }
 
-// Tracker starts and stops tracking PRs.
+// Tracker starts tracking PRs.
 type Tracker interface {
 	Track(ctx context.Context, key string, to Target) (TrackResult, error)
+}
+
+// Untracker stops tracking PRs.
+type Untracker interface {
 	Untrack(ctx context.Context, sel Selection) ([]string, error)
 }
 
@@ -93,7 +97,7 @@ const UntrackedTitlePrefix = "⊘ untracked · "
 // ErrNoWorkspace means neither [defaults] nor the PR's repo names a workspace for its tab.
 var ErrNoWorkspace = errors.New("no workspace to open the PR's tab in: set workspace in [defaults] or in the repo's [[repos]] entry")
 
-// Tracking implements Tracker.
+// Tracking implements Tracker and Untracker.
 type Tracking struct {
 	Cfg   *config.Config
 	GH    PRSource

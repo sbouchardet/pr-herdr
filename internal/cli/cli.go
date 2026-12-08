@@ -155,10 +155,6 @@ func (f failedSetup) Track(context.Context, string, tracking.Target) (tracking.T
 	return tracking.TrackResult{}, f.err
 }
 
-func (f failedSetup) Untrack(context.Context, tracking.Selection) ([]string, error) {
-	return nil, f.err
-}
-
 // discoverLog is where the discover screen logs: stderr would draw over it.
 func (e *env) discoverLog() (*slog.Logger, func(), error) {
 	if err := os.MkdirAll(e.paths.Dir, 0o755); err != nil {
@@ -173,7 +169,7 @@ func (e *env) discoverLog() (*slog.Logger, func(), error) {
 
 // untracker wires a Tracker for Untrack only, which needs neither the config
 // nor GitHub, so untrack works without a token.
-func (e *env) untracker(log *slog.Logger) tracking.Tracker {
+func (e *env) untracker(log *slog.Logger) tracking.Untracker {
 	return &tracking.Tracking{Store: e.store, Panes: herdr.Panes{Client: e.herdr}, Log: log}
 }
 

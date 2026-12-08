@@ -33,7 +33,12 @@ func (f *fakeGH) SearchPRs(_ context.Context, q string) ([]string, error) {
 func (f *fakeGH) FetchPR(_ context.Context, key string) (*github.Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.prs[key], nil
+	for k, pr := range f.prs {
+		if strings.EqualFold(k, key) {
+			return pr, nil
+		}
+	}
+	return nil, nil
 }
 
 type fakeStore struct{ st *state.State }

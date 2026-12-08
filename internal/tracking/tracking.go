@@ -93,7 +93,8 @@ type Tracking struct {
 
 // Track links an open PR to to.PaneID, or opens a tab for it from its repo's
 // Destination, starts the agent and sends start_prompt. A PR already tracked
-// keeps its pane unless to names one.
+// keeps its pane unless to names one. The PR is stored under GitHub's spelling
+// of its key, whatever case key has.
 func (t *Tracking) Track(ctx context.Context, key string, to Target) (Location, error) {
 	snap, err := t.GH.FetchPR(ctx, key)
 	if err != nil {
@@ -105,6 +106,7 @@ func (t *Tracking) Track(ctx context.Context, key string, to Target) (Location, 
 	if snap.State != "OPEN" {
 		return Location{}, fmt.Errorf("%s is %s; only open PRs can be tracked", key, strings.ToLower(snap.State))
 	}
+	key = snap.Ref()
 	if to.PaneID != "" {
 		return t.link(ctx, key, *snap, to)
 	}

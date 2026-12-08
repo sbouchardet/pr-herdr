@@ -229,3 +229,22 @@ func TestUntrackByPaneKeepsOtherSessions(t *testing.T) {
 		t.Fatalf("removed %v, %v", removed, err)
 	}
 }
+
+func TestTrackStoresTheCanonicalKey(t *testing.T) {
+	tr, store, panes := newTracking(t, appConfig, openPR("acme/app", 7))
+	if _, err := tr.Track(context.Background(), "acme/app#7", Target{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Track(context.Background(), "Acme/App#7", Target{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tr.Track(context.Background(), "ACME/app#7", Target{PaneID: "w9:p9", Session: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := slices.Index(panes.kinds(), "open"); n < 0 || slices.Index(panes.kinds()[n+1:], "open") >= 0 {
+		t.Errorf("calls %v", panes.calls)
+	}
+	if e := store.st.PRs["acme/app#7"]; len(store.st.PRs) != 1 || e == nil || e.PaneID != "w9:p9" {
+		t.Fatalf("entries %v", store.st.PRs)
+	}
+}

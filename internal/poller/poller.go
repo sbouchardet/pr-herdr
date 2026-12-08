@@ -156,11 +156,12 @@ func (p *Poller) untrackPaneless(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	gone := map[string]string{}
+	type pane struct{ session, id, why string }
+	gone := map[string]pane{}
 	alive := map[string]bool{}
 	for k, e := range st.PRs {
 		if e.PaneID == "" {
-			gone[k] = "no pane; untracking"
+			gone[k] = pane{e.Session, "", "no pane; untracking"}
 			continue
 		}
 		h := p.Herdr.In(e.Session)
@@ -170,16 +171,17 @@ func (p *Poller) untrackPaneless(ctx context.Context) error {
 			alive[e.Session] = up
 		}
 		if up && !h.PaneExists(ctx, e.PaneID) {
-			gone[k] = "pane is gone; untracking"
+			gone[k] = pane{e.Session, e.PaneID, "pane is gone; untracking"}
 		}
 	}
 	if len(gone) == 0 {
 		return nil
 	}
 	return p.Store.Update(func(st *state.State) error {
-		for k, why := range gone {
-			if e, ok := st.PRs[k]; ok {
-				p.Log.Info(why, "pr", k, "pane", e.PaneID, "session", e.Session)
+		for k, g := range gone {
+			// a PR relinked since the check keeps its new pane
+			if e, ok := st.PRs[k]; ok && e.PaneID == g.id && e.Session == g.session {
+				p.Log.Info(g.why, "pr", k, "pane", g.id, "session", g.session)
 				delete(st.PRs, k)
 			}
 		}

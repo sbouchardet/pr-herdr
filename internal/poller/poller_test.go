@@ -12,6 +12,7 @@ import (
 
 	"github.com/sbouchardet/pr-herdr/internal/config"
 	"github.com/sbouchardet/pr-herdr/internal/github"
+	"github.com/sbouchardet/pr-herdr/internal/herdr"
 	"github.com/sbouchardet/pr-herdr/internal/herdr/herdrtest"
 	"github.com/sbouchardet/pr-herdr/internal/notify"
 	"github.com/sbouchardet/pr-herdr/internal/rules"
@@ -198,5 +199,38 @@ func TestPanelessEntryFromOldStateIsUntracked(t *testing.T) {
 	}
 	if keys := sortedKeys(st.PRs); !slices.Equal(keys, []string{"acme/app#8"}) {
 		t.Fatalf("tracked %v", keys)
+	}
+}
+
+// relinkingHerdr relinks the PR to another pane while the cycle checks the old one.
+type relinkingHerdr struct {
+	*herdrtest.Fake
+	store state.Store
+}
+
+func (r relinkingHerdr) In(string) herdr.Client { return r }
+
+func (r relinkingHerdr) PaneExists(_ context.Context, pane string) bool {
+	_ = r.store.Update(func(st *state.State) error {
+		st.PRs["acme/app#7"].PaneID = "w2:p1"
+		return nil
+	})
+	return false
+}
+
+func TestPaneRelinkedDuringTheCheckStaysTracked(t *testing.T) {
+	p, gh, h := setup(t)
+	p.Herdr = relinkingHerdr{h, p.Store}
+	_ = p.Store.Update(func(st *state.State) error {
+		st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p1", Snapshot: snap(nil)}
+		return nil
+	})
+	gh.prs["acme/app#7"] = snap(nil)
+	if _, err := p.Cycle(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := p.Store.Read()
+	if e, ok := st.PRs["acme/app#7"]; !ok || e.PaneID != "w2:p1" {
+		t.Fatalf("entry %+v", e)
 	}
 }

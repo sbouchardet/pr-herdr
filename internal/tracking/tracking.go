@@ -162,7 +162,8 @@ func (t *Tracking) openTab(ctx context.Context, key string, snap github.Snapshot
 		return nil
 	})
 	if err != nil {
-		return Location{}, err
+		t.setTitle(ctx, key, d.Session, pane, UntrackedTitlePrefix+line)
+		return Location{}, fmt.Errorf("%s: opened %s but saving the state failed: %w", key, pane, err)
 	}
 	if earlier != nil {
 		t.setTitle(ctx, key, d.Session, pane, UntrackedTitlePrefix+line)

@@ -41,7 +41,10 @@ func (f *fakeGH) FetchPR(_ context.Context, key string) (*github.Snapshot, error
 	return nil, nil
 }
 
-type fakeStore struct{ st *state.State }
+type fakeStore struct {
+	st         *state.State
+	failUpdate bool
+}
 
 func newStore() *fakeStore {
 	return &fakeStore{st: &state.State{Version: 1, PRs: map[string]*state.Entry{}}}
@@ -50,6 +53,9 @@ func newStore() *fakeStore {
 func (s *fakeStore) Read() (*state.State, error) { return clone(s.st), nil }
 
 func (s *fakeStore) Update(fn func(*state.State) error) error {
+	if s.failUpdate {
+		return errors.New("state.json: unexpected end of JSON input")
+	}
 	next := clone(s.st)
 	if err := fn(next); err != nil {
 		return err

@@ -276,3 +276,20 @@ func TestTrackKeepsALinkMadeWhileTheTabOpened(t *testing.T) {
 		t.Fatalf("calls:\n%s", strings.Join(panes.calls, "\n"))
 	}
 }
+
+func TestTrackNamesTheTabWhenSavingFails(t *testing.T) {
+	pr := openPR("acme/app", 7)
+	tr, store, panes := newTracking(t, appConfig, pr)
+	store.failUpdate = true
+	_, err := tr.Track(context.Background(), "acme/app#7", Target{})
+	if err == nil || !strings.Contains(err.Error(), "opened w1:p1 but saving the state failed") {
+		t.Fatalf("got %v", err)
+	}
+	want := []string{
+		"open | default | app PRs | acme/app#7 | /src/app",
+		"title | default | w1:p1 | " + UntrackedTitlePrefix + diff.StatusLine(*pr),
+	}
+	if !slices.Equal(panes.calls, want) {
+		t.Fatalf("calls:\n%s", strings.Join(panes.calls, "\n"))
+	}
+}

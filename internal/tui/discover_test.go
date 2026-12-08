@@ -235,3 +235,53 @@ func TestAlreadyTrackedPRSaysWhere(t *testing.T) {
 		t.Fatalf("view:\n%s", view)
 	}
 }
+
+func manySuggestions(n int) []tracking.Suggestion {
+	var out []tracking.Suggestion
+	for i := range n {
+		s := suggestion("acme/app", i+1, "Fix", nil)
+		s.Destination.StartPrompt = "Review it"
+		out = append(out, s)
+	}
+	return out
+}
+
+func fitsHeight(t *testing.T, view string, h int) {
+	t.Helper()
+	if n := len(strings.Split(view, "\n")); n > h {
+		t.Fatalf("%d lines for a %d-line popup:\n%s", n, h, view)
+	}
+}
+
+func TestConfirmFitsTheScreen(t *testing.T) {
+	m := loaded(t, &fakeTracker{}, manySuggestions(10)...)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 90, Height: 12})
+	m, _ = press(next.(model), "a", "enter")
+	view := m.View()
+	fitsHeight(t, view, 12)
+	if !strings.Contains(view, "Track 10 PR(s)?") || !strings.Contains(view, "+5 more") || !strings.Contains(view, "prompt: Review it") {
+		t.Fatalf("view:\n%s", view)
+	}
+}
+
+func TestTrackingKeepsTheCurrentPRVisible(t *testing.T) {
+	m := loaded(t, &fakeTracker{}, manySuggestions(12)...)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 90, Height: 10})
+	m, _ = press(next.(model), "a", "enter")
+	m, cmd := press(m, "enter")
+	for range 10 {
+		next, c := m.Update(cmd())
+		m, cmd = next.(model), c
+	}
+	view := m.View()
+	fitsHeight(t, view, 10)
+	if !strings.Contains(view, "acme/app#11") || !strings.Contains(view, "tracking…") {
+		t.Fatalf("view:\n%s", view)
+	}
+	m = drain(t, m, cmd)
+	view = m.View()
+	fitsHeight(t, view, 10)
+	if !strings.Contains(view, "12 tracked") {
+		t.Fatalf("view:\n%s", view)
+	}
+}

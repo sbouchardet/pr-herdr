@@ -266,31 +266,37 @@ func (m model) footer() string {
 
 func (m model) viewConfirm(head string, w int) string {
 	out := []string{head, "", styleBold.Render(fmt.Sprintf(" Track %d PR(s)?", len(m.marked))), ""}
+	var lines []string
 	for _, s := range m.items {
-		if !m.marked[s.Key] {
-			continue
-		}
-		d := s.Destination
-		out = append(out, " "+styleBold.Render(s.Key)+"  "+ansi.Truncate(s.Snapshot.Title, w-30, "…"))
-		what := fmt.Sprintf("   new tab in %s › %s", d.Session, d.Workspace)
-		if d.Agent != "" {
-			what += ", start " + d.Agent
-		}
-		out = append(out, styleDim.Render(what))
-		switch {
-		case d.Agent != "" && d.StartPrompt != "":
-			out = append(out, "   "+styleAccent.Render(ansi.Truncate("prompt: "+oneLine(d.StartPrompt), w-4, "…")))
-		case d.Agent != "":
-			out = append(out, styleDim.Render("   no start_prompt: the agent starts idle"))
+		if m.marked[s.Key] {
+			lines = append(lines, confirmLine(s, m.keyWidth(), w))
 		}
 	}
+	room := max(m.height-len(out)-2, 1)
+	if len(lines) > room {
+		lines = append(lines[:room-1], styleDim.Render(fmt.Sprintf(" +%d more", len(lines)-room+1)))
+	}
+	out = append(out, lines...)
 	out = append(out, "", styleKeyHint.Render(" enter confirm · esc back"))
 	return strings.Join(out, "\n")
+}
+
+func confirmLine(s tracking.Suggestion, keyW, w int) string {
+	d := s.Destination
+	what := fmt.Sprintf("→ %s › %s", d.Session, d.Workspace)
+	switch {
+	case d.Agent != "" && d.StartPrompt != "":
+		what += " · start " + d.Agent + " · " + styleAccent.Render("prompt: "+oneLine(d.StartPrompt))
+	case d.Agent != "":
+		what += " · start " + d.Agent + " idle"
+	}
+	return ansi.Truncate(" "+pad(styleBold.Render(s.Key), keyW)+" "+styleDim.Render(what), w, "…")
 }
 
 func (m model) viewTracking(head string, w int) string {
 	out := []string{head, ""}
 	ok, failed := 0, 0
+	var lines []string
 	for i, j := range m.jobs {
 		var mark, msg string
 		switch {
@@ -308,8 +314,15 @@ func (m model) viewTracking(head string, w int) string {
 		default:
 			mark, msg = styleDim.Render("·"), styleDim.Render("waiting")
 		}
-		out = append(out, " "+mark+" "+pad(styleBold.Render(j.s.Key), m.keyWidth())+" "+ansi.Truncate(msg, w-m.keyWidth()-6, "…"))
+		lines = append(lines, " "+mark+" "+pad(styleBold.Render(j.s.Key), m.keyWidth())+" "+ansi.Truncate(msg, w-m.keyWidth()-6, "…"))
 	}
+	room := m.height - len(out)
+	if m.phase == phaseDone {
+		room -= 4
+	}
+	room = max(room, 1)
+	end := min(max(m.jobIdx+1, room), len(lines))
+	out = append(out, lines[max(end-room, 0):end]...)
 	if m.phase == phaseDone {
 		sum := styleOK.Render(fmt.Sprintf("%d tracked", ok))
 		if failed > 0 {

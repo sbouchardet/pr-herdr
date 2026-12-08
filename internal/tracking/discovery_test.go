@@ -121,3 +121,16 @@ func TestSuggestSkipsMissingPR(t *testing.T) {
 		t.Fatalf("got %v, %v", keysOf(got), err)
 	}
 }
+
+func TestSuggestSkipsClosedPR(t *testing.T) {
+	merged := openPR("acme/app", 5)
+	merged.State = "MERGED"
+	d, _, _ := newDiscovery(t, map[string][]string{"author:@me": {"acme/app#5", "acme/app#7"}}, merged, openPR("acme/app", 7))
+	got, err := d.Suggest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(keysOf(got), []string{"acme/app#7@author:@me"}) {
+		t.Fatalf("got %v", keysOf(got))
+	}
+}

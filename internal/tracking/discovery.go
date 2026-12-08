@@ -33,8 +33,8 @@ type Discovery struct {
 	Store TrackedStore
 }
 
-// Suggest runs the [discover] queries and returns the PRs they find, grouped by
-// query in config order. When some searches fail it returns the others' PRs
+// Suggest runs the [discover] queries and returns the open PRs they find,
+// grouped by query in config order. When some searches fail it returns the others' PRs
 // with the failures as the error; when every search fails, only the error.
 func (d *Discovery) Suggest(ctx context.Context) ([]Suggestion, error) {
 	var keys []string
@@ -69,7 +69,7 @@ func (d *Discovery) Suggest(ctx context.Context) ([]Suggestion, error) {
 	out := make([]Suggestion, 0, len(keys))
 	for i, k := range keys {
 		snap := snaps[i]
-		if snap == nil {
+		if snap == nil || !trackable(*snap) {
 			continue
 		}
 		s := Suggestion{Key: k, Query: query[k], Snapshot: *snap, Destination: d.Cfg.DestinationFor(snap.Repo)}

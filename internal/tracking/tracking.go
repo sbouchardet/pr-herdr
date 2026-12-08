@@ -118,7 +118,7 @@ func (t *Tracking) Track(ctx context.Context, key string, to Target) (TrackResul
 	if snap == nil {
 		return TrackResult{}, fmt.Errorf("%s not found (or no access with your GitHub token)", key)
 	}
-	if snap.State != "OPEN" {
+	if !trackable(*snap) {
 		return TrackResult{}, fmt.Errorf("%s is %s; only open PRs can be tracked", key, strings.ToLower(snap.State))
 	}
 	key = snap.Ref()
@@ -241,6 +241,8 @@ func (t *Tracking) Untrack(ctx context.Context, sel Selection) ([]string, error)
 	sort.Strings(keys)
 	return keys, nil
 }
+
+func trackable(s github.Snapshot) bool { return s.State == "OPEN" }
 
 func sameSession(a, b string) bool {
 	return cmp.Or(a, config.DefaultSession) == cmp.Or(b, config.DefaultSession)

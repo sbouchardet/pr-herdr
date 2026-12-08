@@ -50,7 +50,10 @@ type delivery struct {
 	session string
 }
 
-type title struct{ session, pane, text string }
+type title struct {
+	key, session, pane, text string
+	dropped                  bool
+}
 
 // Cycle runs one poll cycle. With dryRun nothing is written and no action runs:
 // the Result lists what would have happened.
@@ -92,11 +95,7 @@ func (p *Poller) Cycle(ctx context.Context, dryRun bool) (*Result, error) {
 	}
 
 	if !dryRun {
-		for _, t := range titles {
-			if err := p.Herdr.In(t.session).SetPaneTitle(ctx, t.pane, t.text); err != nil {
-				p.Log.Warn("set pane title", "session", t.session, "pane", t.pane, "err", err)
-			}
-		}
+		p.pushTitles(ctx, titles)
 	}
 	p.deliver(ctx, res, deliveries, dryRun)
 	return res, nil
@@ -136,7 +135,7 @@ func (p *Poller) apply(st *state.State, snapshots map[string]*github.Snapshot) (
 		}
 		if entry.PaneID != "" {
 			if line := diff.StatusLine(*snap); line != entry.PaneTitle {
-				titles = append(titles, title{entry.Session, entry.PaneID, line})
+				titles = append(titles, title{key, entry.Session, entry.PaneID, line, snap.State != "OPEN"})
 				entry.PaneTitle = line
 			}
 		}
@@ -146,6 +145,25 @@ func (p *Poller) apply(st *state.State, snapshots map[string]*github.Snapshot) (
 		}
 	}
 	return deliveries, titles
+}
+
+func (p *Poller) pushTitles(ctx context.Context, titles []title) {
+	if len(titles) == 0 {
+		return
+	}
+	st, err := p.Store.Read()
+	if err != nil {
+		p.Log.Warn("read state before setting pane titles", "err", err)
+		return
+	}
+	for _, t := range titles {
+		if e, ok := st.PRs[t.key]; !t.dropped && (!ok || e.PaneID != t.pane || e.Session != t.session) {
+			continue
+		}
+		if err := p.Herdr.In(t.session).SetPaneTitle(ctx, t.pane, t.text); err != nil {
+			p.Log.Warn("set pane title", "session", t.session, "pane", t.pane, "err", err)
+		}
+	}
 }
 
 // untrackPaneless stops tracking PRs without a pane: one whose pane is gone,

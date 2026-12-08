@@ -264,3 +264,20 @@ func TestStopDuringThePaneCheckKeepsLivePanes(t *testing.T) {
 		t.Fatal("a live pane was untracked because the daemon stopped mid-check")
 	}
 }
+
+func TestTitleOfAPRUntrackedMidCycleIsNotPushed(t *testing.T) {
+	p, _, h := setup(t)
+	_ = p.Store.Update(func(st *state.State) error {
+		st.PRs["acme/app#8"] = &state.Entry{PaneID: "w1:p8", Snapshot: snap(nil)}
+		return nil
+	})
+	p.pushTitles(context.Background(), []title{
+		{key: "acme/app#7", pane: "w1:p1", text: "PR #7 · CI ✓"},
+		{key: "acme/app#8", pane: "w1:p8", text: "PR #8 · CI ✓"},
+		{key: "acme/app#9", pane: "w1:p9", text: "PR #9 · merged", dropped: true},
+	})
+	want := []string{"title | w1:p8 | PR #8 · CI ✓", "title | w1:p9 | PR #9 · merged"}
+	if got := h.Recorded(); !slices.Equal(got, want) {
+		t.Fatalf("calls %q", got)
+	}
+}

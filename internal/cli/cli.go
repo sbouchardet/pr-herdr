@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -81,7 +82,7 @@ func NewRoot(e *env) *cobra.Command {
 	root.SetOut(e.stdout)
 	root.CompletionOptions.DisableDefaultCmd = true // not in the agreed command set
 	root.AddCommand(
-		trackCmd(e), untrackCmd(e), listCmd(e),
+		trackCmd(e), untrackCmd(e), discoverCmd(e), listCmd(e),
 		pollCmd(e), daemonCmd(e),
 		eventsCmd(e), doctorCmd(e), versionCmd(e),
 		actionCmd(e),
@@ -133,6 +134,27 @@ func (e *env) newTracking(ctx context.Context, log *slog.Logger) (*tracking.Trac
 		return nil, err
 	}
 	return &tracking.Tracking{Cfg: cfg, GH: gh, Store: e.store, Panes: herdr.Panes{Client: e.herdr}, Log: log}, nil
+}
+
+// newDiscovery wires the discover screen's use cases from the current config.
+func (e *env) newDiscovery(ctx context.Context, log *slog.Logger) (*tracking.Discovery, *tracking.Tracking, error) {
+	t, err := e.newTracking(ctx, log)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &tracking.Discovery{Cfg: t.Cfg, GH: t.GH, Store: e.store}, t, nil
+}
+
+// discoverLog is where the discover screen logs: stderr would draw over it.
+func (e *env) discoverLog() (*slog.Logger, func(), error) {
+	if err := os.MkdirAll(e.paths.Dir, 0o755); err != nil {
+		return nil, nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(e.paths.Dir, "discover.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil, nil, err
+	}
+	return slog.New(slog.NewTextHandler(f, nil)), func() { _ = f.Close() }, nil
 }
 
 // untracker wires a Tracker for Untrack only, which needs neither the config

@@ -23,6 +23,7 @@ import (
 	"github.com/sbouchardet/pr-herdr/internal/github"
 	"github.com/sbouchardet/pr-herdr/internal/poller"
 	"github.com/sbouchardet/pr-herdr/internal/tracking"
+	"github.com/sbouchardet/pr-herdr/internal/tui"
 )
 
 func trackCmd(e *env) *cobra.Command {
@@ -103,6 +104,39 @@ func untrackCmd(e *env) *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&pane, "pane", "", "untrack every PR linked to this pane")
+	return c
+}
+
+func discoverCmd(e *env) *cobra.Command {
+	var ui bool
+	c := &cobra.Command{
+		Use:   "discover",
+		Short: "Pick, in a herdr popup, which PRs the [discover] searches found to track",
+		Long: "Open the discover popup in herdr: it lists the PRs the [discover] queries find,\n" +
+			"marks the ones already tracked, and tracks the ones you check, each in a new tab\n" +
+			"set by [defaults] and [[repos]]. --ui draws the screen in this terminal instead.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx := cmd.Context()
+			if !ui {
+				if err := e.herdr.Ping(ctx); err != nil {
+					return fmt.Errorf("%w: run it inside herdr, or pass --ui to draw it here", err)
+				}
+				return e.herdr.OpenPluginPane(ctx, config.PluginID, "discover")
+			}
+			log, closeLog, err := e.discoverLog()
+			if err != nil {
+				return err
+			}
+			defer closeLog()
+			d, t, err := e.newDiscovery(ctx, log)
+			if err != nil {
+				return err
+			}
+			return tui.RunDiscover(ctx, d, t)
+		},
+	}
+	c.Flags().BoolVar(&ui, "ui", false, "draw the screen in this terminal (what the herdr popup runs)")
 	return c
 }
 

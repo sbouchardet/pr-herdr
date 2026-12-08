@@ -1,0 +1,170 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/sbouchardet/pr-herdr/internal/config"
+	"github.com/sbouchardet/pr-herdr/internal/github"
+	"github.com/sbouchardet/pr-herdr/internal/tracking"
+)
+
+type fakeTracker struct {
+	tracked []string
+	fail    map[string]error
+}
+
+func (f *fakeTracker) Track(_ context.Context, key string, to tracking.Target) (tracking.Location, error) {
+	if to != (tracking.Target{}) {
+		return tracking.Location{}, errors.New("discover must track into a new tab")
+	}
+	f.tracked = append(f.tracked, key)
+	if err := f.fail[key]; err != nil {
+		return tracking.Location{}, err
+	}
+	return tracking.Location{Session: "default", Workspace: "PRs", PaneID: "w9:p1"}, nil
+}
+
+func (f *fakeTracker) Untrack(context.Context, tracking.Selection) ([]string, error) {
+	return nil, errors.New("not used by discover")
+}
+
+type fakeDiscoverer struct{}
+
+func (fakeDiscoverer) Suggest(context.Context) ([]tracking.Suggestion, error) { return nil, nil }
+
+func suggestion(repo string, number int, title string, tracked *tracking.Location) tracking.Suggestion {
+	return tracking.Suggestion{
+		Key:         (&github.Snapshot{Repo: repo, Number: number}).Ref(),
+		Query:       "review-requested:@me",
+		Snapshot:    github.Snapshot{Repo: repo, Number: number, Title: title, State: "OPEN", Author: "marina"},
+		Tracked:     tracked,
+		Destination: config.Destination{Session: "default", Workspace: "PRs", Agent: "claude", Source: "defaults"},
+	}
+}
+
+func loaded(t *testing.T, tr *fakeTracker, items ...tracking.Suggestion) model {
+	t.Helper()
+	m := newModel(context.Background(), fakeDiscoverer{}, tr)
+	next, _ := m.Update(loadedMsg{items: items})
+	return next.(model)
+}
+
+func press(m model, keys ...string) (model, tea.Cmd) {
+	var cmd tea.Cmd
+	for _, k := range keys {
+		var msg tea.KeyMsg
+		switch k {
+		case "enter":
+			msg = tea.KeyMsg{Type: tea.KeyEnter}
+		case "esc":
+			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		case "down":
+			msg = tea.KeyMsg{Type: tea.KeyDown}
+		case "space":
+			msg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+		default:
+			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		}
+		next, c := m.Update(msg)
+		m, cmd = next.(model), c
+	}
+	return m, cmd
+}
+
+// drain runs the tracking commands until none is left.
+func drain(t *testing.T, m model, cmd tea.Cmd) model {
+	t.Helper()
+	for range 20 {
+		if cmd == nil {
+			return m
+		}
+		msg := cmd()
+		if _, ok := msg.(trackedMsg); !ok {
+			return m
+		}
+		next, c := m.Update(msg)
+		m, cmd = next.(model), c
+	}
+	t.Fatal("tracking never finished")
+	return m
+}
+
+func TestSpaceOnTrackedRowIsRefused(t *testing.T) {
+	loc := &tracking.Location{Session: "default", Workspace: "app PRs", PaneID: "w2:p1"}
+	m := loaded(t, &fakeTracker{}, suggestion("acme/app", 7, "Fix", loc))
+
+	m, _ = press(m, "space")
+	if m.marked["acme/app#7"] {
+		t.Fatal("a tracked PR was checked")
+	}
+	if !strings.Contains(m.flash, "already tracked in app PRs · w2:p1") {
+		t.Fatalf("flash %q", m.flash)
+	}
+}
+
+func TestEnterWithoutMarksFlashes(t *testing.T) {
+	m := loaded(t, &fakeTracker{}, suggestion("acme/app", 7, "Fix", nil))
+	m, _ = press(m, "enter")
+	if m.phase != phaseList || !strings.Contains(m.flash, "space") {
+		t.Fatalf("phase %v, flash %q", m.phase, m.flash)
+	}
+}
+
+func TestConfirmTracksEachCheckedPR(t *testing.T) {
+	tr := &fakeTracker{}
+	m := loaded(t, tr,
+		suggestion("acme/app", 7, "Fix", nil),
+		suggestion("acme/app", 8, "Skip me", nil),
+		suggestion("other/lib", 3, "Bump", nil),
+	)
+	m, _ = press(m, "space", "down", "space")
+	if m.phase != phaseList || len(m.marked) != 2 {
+		t.Fatalf("marked %v", m.marked)
+	}
+	m, _ = press(m, "enter")
+	if m.phase != phaseConfirm {
+		t.Fatalf("phase %v", m.phase)
+	}
+	m, cmd := press(m, "enter")
+	m = drain(t, m, cmd)
+	if !slices.Equal(tr.tracked, []string{"acme/app#7", "other/lib#3"}) {
+		t.Fatalf("tracked %v", tr.tracked)
+	}
+	if m.phase != phaseDone {
+		t.Fatalf("phase %v", m.phase)
+	}
+}
+
+func TestFailedTrackShowsErrorAndOthersContinue(t *testing.T) {
+	tr := &fakeTracker{fail: map[string]error{"acme/app#7": errors.New("acme/app#7 is merged; only open PRs can be tracked")}}
+	m := loaded(t, tr, suggestion("acme/app", 7, "Fix", nil), suggestion("other/lib", 3, "Bump", nil))
+	m, _ = press(m, "a", "enter")
+	m, cmd := press(m, "enter")
+	m = drain(t, m, cmd)
+	if !slices.Equal(tr.tracked, []string{"acme/app#7", "other/lib#3"}) {
+		t.Fatalf("tracked %v", tr.tracked)
+	}
+	view := m.View()
+	if !strings.Contains(view, "acme/app#7 is merged") || !strings.Contains(view, "1 tracked") || !strings.Contains(view, "1 failed") {
+		t.Fatalf("view:\n%s", view)
+	}
+}
+
+func TestFilterNarrowsRows(t *testing.T) {
+	m := loaded(t, &fakeTracker{}, suggestion("acme/app", 7, "Fix login", nil), suggestion("other/lib", 3, "Bump deps", nil))
+	m, _ = press(m, "/", "b", "u", "m", "p", "enter")
+	visible := m.visible()
+	if len(visible) != 1 || visible[0].Key != "other/lib#3" {
+		t.Fatalf("visible %v", visible)
+	}
+	m, _ = press(m, "space")
+	if !m.marked["other/lib#3"] {
+		t.Fatal("space checked the wrong row after filtering")
+	}
+}

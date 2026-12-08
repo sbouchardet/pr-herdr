@@ -132,3 +132,22 @@ func TestDaemonStartNeedsHerdr(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestDiscoverOutsideHerdrNeedsUI(t *testing.T) {
+	e, _ := testEnv(t)
+	e.herdr.(*herdrtest.Fake).Dead = true
+	if err := run(e, "discover"); err == nil || !strings.Contains(err.Error(), "run it inside herdr, or pass --ui to draw it here") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDiscoverOpensThePopup(t *testing.T) {
+	e, _ := testEnv(t)
+	if err := run(e, "discover"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"pluginpane | pr-herdr | discover"}
+	if got := e.herdr.(*herdrtest.Fake).Recorded(); !slices.Equal(got, want) {
+		t.Fatalf("herdr calls %q", got)
+	}
+}

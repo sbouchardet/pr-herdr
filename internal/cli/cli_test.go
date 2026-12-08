@@ -13,6 +13,7 @@ import (
 	"github.com/sbouchardet/pr-herdr/internal/github"
 	"github.com/sbouchardet/pr-herdr/internal/herdr/herdrtest"
 	"github.com/sbouchardet/pr-herdr/internal/state"
+	"github.com/sbouchardet/pr-herdr/internal/tracking"
 )
 
 func testEnv(t *testing.T) (*env, *bytes.Buffer) {
@@ -149,5 +150,21 @@ func TestDiscoverOpensThePopup(t *testing.T) {
 	want := []string{"pluginpane | pr-herdr | discover"}
 	if got := e.herdr.(*herdrtest.Fake).Recorded(); !slices.Equal(got, want) {
 		t.Fatalf("herdr calls %q", got)
+	}
+}
+
+func TestDiscoverScreenShowsSetupErrors(t *testing.T) {
+	e, _ := testEnv(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/config.toml", []byte("[discover]\nenabled = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERDR_PLUGIN_CONFIG_DIR", dir)
+	d, tr := e.discoverPorts(context.Background(), discardLogger())
+	if _, err := d.Suggest(context.Background()); err == nil || !strings.Contains(err.Error(), "unknown config keys: discover.enabled") {
+		t.Fatalf("Suggest: %v", err)
+	}
+	if _, err := tr.Track(context.Background(), "acme/app#7", tracking.Target{}); err == nil {
+		t.Fatal("Track should fail too")
 	}
 }

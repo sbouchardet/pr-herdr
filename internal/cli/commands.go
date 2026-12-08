@@ -129,10 +129,7 @@ func discoverCmd(e *env) *cobra.Command {
 				return err
 			}
 			defer closeLog()
-			d, t, err := e.newDiscovery(ctx, log)
-			if err != nil {
-				return err
-			}
+			d, t := e.discoverPorts(ctx, log)
 			return tui.RunDiscover(ctx, d, t)
 		},
 	}

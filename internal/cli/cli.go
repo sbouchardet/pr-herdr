@@ -136,13 +136,27 @@ func (e *env) newTracking(ctx context.Context, log *slog.Logger) (*tracking.Trac
 	return &tracking.Tracking{Cfg: cfg, GH: gh, Store: e.store, Panes: herdr.Panes{Client: e.herdr}, Log: log}, nil
 }
 
-// newDiscovery wires the discover screen's use cases from the current config.
-func (e *env) newDiscovery(ctx context.Context, log *slog.Logger) (*tracking.Discovery, *tracking.Tracking, error) {
+// discoverPorts wires the discover screen's use cases from the current config.
+// A setup error comes back from every call, so the screen shows it instead of
+// the popup closing at once.
+func (e *env) discoverPorts(ctx context.Context, log *slog.Logger) (tracking.Discoverer, tracking.Tracker) {
 	t, err := e.newTracking(ctx, log)
 	if err != nil {
-		return nil, nil, err
+		return failedSetup{err}, failedSetup{err}
 	}
-	return &tracking.Discovery{Cfg: t.Cfg, GH: t.GH, Store: e.store}, t, nil
+	return &tracking.Discovery{Cfg: t.Cfg, GH: t.GH, Store: e.store}, t
+}
+
+type failedSetup struct{ err error }
+
+func (f failedSetup) Suggest(context.Context) ([]tracking.Suggestion, error) { return nil, f.err }
+
+func (f failedSetup) Track(context.Context, string, tracking.Target) (tracking.Location, error) {
+	return tracking.Location{}, f.err
+}
+
+func (f failedSetup) Untrack(context.Context, tracking.Selection) ([]string, error) {
+	return nil, f.err
 }
 
 // discoverLog is where the discover screen logs: stderr would draw over it.

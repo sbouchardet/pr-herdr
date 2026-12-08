@@ -195,6 +195,15 @@ func TestDescribePane(t *testing.T) {
 	}
 }
 
+func TestDescribePaneKeepsTheAgentWhenTheWorkspaceIsUnknown(t *testing.T) {
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	bin, _ := fakeHerdrBin(t, `[{"workspace_id":"w0","label":"misc"}]`)
+	got, err := CLI{Bin: bin}.DescribePane(context.Background(), "w1:p5")
+	if err == nil || got != (PaneInfo{Agent: "claude"}) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
 func TestLabelPaneRenamesTheTabOnlyForALonePane(t *testing.T) {
 	for _, c := range []struct {
 		panes, rename string

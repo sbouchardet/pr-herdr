@@ -32,7 +32,8 @@ type Client interface {
 	// OpenTab opens a tab labelled label in the workspace labelled workspace
 	// (created if missing), with cwd as its directory, and returns its pane id.
 	OpenTab(ctx context.Context, workspace, label, cwd string) (paneID string, err error)
-	// DescribePane returns the workspace label and the agent of a pane.
+	// DescribePane returns the workspace label and the agent of a pane. When only
+	// the workspace lookup fails, the error comes with the agent already read.
 	DescribePane(ctx context.Context, paneID string) (PaneInfo, error)
 	// LabelPane labels the pane's tab when the pane is the tab's only one, else the pane.
 	LabelPane(ctx context.Context, paneID, label string) error
@@ -181,16 +182,18 @@ func (c CLI) DescribePane(ctx context.Context, paneID string) (PaneInfo, error) 
 	if err != nil {
 		return PaneInfo{}, err
 	}
+	described := PaneInfo{Agent: info.Pane.Agent}
 	workspaces, err := c.workspaces(ctx)
 	if err != nil {
-		return PaneInfo{}, err
+		return described, err
 	}
 	for _, w := range workspaces {
 		if w.ID == info.Pane.WorkspaceID {
-			return PaneInfo{Workspace: w.Label, Agent: info.Pane.Agent}, nil
+			described.Workspace = w.Label
+			return described, nil
 		}
 	}
-	return PaneInfo{}, fmt.Errorf("herdr: pane %s is in workspace %s, which workspace list doesn't show", paneID, info.Pane.WorkspaceID)
+	return described, fmt.Errorf("herdr: pane %s is in workspace %s, which workspace list doesn't show", paneID, info.Pane.WorkspaceID)
 }
 
 // LabelPane implements Client.

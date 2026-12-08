@@ -111,6 +111,21 @@ func TestTrackIntoPaneWithAnAgentRunningOnlyPromptsIt(t *testing.T) {
 	}
 }
 
+func TestTrackIntoAPaneHerdrCannotDescribeStartsNoAgent(t *testing.T) {
+	tr, _, panes := newTracking(t, appConfig, openPR("acme/app", 7))
+	panes.failDescribe = true
+	res, err := tr.Track(context.Background(), "acme/app#7", Target{PaneID: "w1:p2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := panes.kinds(); !slices.Equal(got, []string{"title", "label", "prompt"}) {
+		t.Fatalf("calls %v", panes.calls)
+	}
+	if res.AgentStarted || !res.PromptSent {
+		t.Errorf("result %+v", res)
+	}
+}
+
 func TestTrackIntoPaneWithoutAgentConfiguredOnlyLabels(t *testing.T) {
 	tr, _, panes := newTracking(t, "", openPR("acme/app", 7))
 	if _, err := tr.Track(context.Background(), "acme/app#7", Target{PaneID: "w1:p2"}); err != nil {

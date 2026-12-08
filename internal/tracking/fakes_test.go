@@ -79,17 +79,21 @@ func clone(st *state.State) *state.State {
 }
 
 type fakePanes struct {
-	calls      []string
-	tabs       int
-	failOpen   bool
-	failTitle  bool
-	onOpen     func()
-	infos      map[string]PaneInfo
-	failAgent  bool
-	failPrompt bool
+	calls        []string
+	tabs         int
+	failOpen     bool
+	failTitle    bool
+	onOpen       func()
+	infos        map[string]PaneInfo
+	failDescribe bool
+	failAgent    bool
+	failPrompt   bool
 }
 
 func (p *fakePanes) DescribePane(_ context.Context, _, pane string) (PaneInfo, error) {
+	if p.failDescribe {
+		return p.infos[pane], errors.New("herdr workspace list: timeout")
+	}
 	return p.infos[pane], nil
 }
 

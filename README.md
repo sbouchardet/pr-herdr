@@ -14,6 +14,10 @@ prompt to the agent in the PR's [herdr](https://herdr.dev) pane, so each round
 of feedback is picked up right away instead of whenever someone next checks
 GitHub. Faster iterations, without watching the PR page.
 
+<p align="center">
+  <img src="docs/images/demo.gif" alt="A herdr workspace: pr-herdr track links a PR to the pane, names its tab, and the agent starts and gets the start prompt while the pane title shows the PR status; a changes-requested review arrives and the pane's agent gets a prompt to address it; the discover popup tracks two more PRs, each opening a tab whose agent gets its start prompt; pr-herdr untrack marks the first pane untracked" width="100%">
+</p>
+
 ## How it works
 
 - A background daemon (started by herdr's `[[startup]]` hook) polls GitHub

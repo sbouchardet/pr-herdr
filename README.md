@@ -139,10 +139,12 @@ Open it from herdr, as a popup:
 | `esc` | Back from the confirm screen, clear the filter, or quit. |
 | `q` | Clear the filter, or quit, from the list. |
 
-Tracking opens a tab per PR in its destination workspace, starts the agent and
-sends `start_prompt`, one PR after the other. A PR whose agent fails to start
-stays tracked, and the screen shows the error as a warning. `ctrl+c` while
-tracking closes after the current PR.
+Tracking opens a tab per PR in its destination workspace, then starts its agent
+and sends `start_prompt` when those are set, one PR after the other. A PR whose
+tab can't open (no workspace configured, say) isn't tracked and shows `✗`; a PR
+whose agent fails to start or whose prompt fails to send stays tracked, and the
+screen shows the error as a warning. `ctrl+c` while tracking closes after the
+current PR.
 
 ### Commands
 

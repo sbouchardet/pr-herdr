@@ -370,3 +370,19 @@ func TestPromptFailureReportsTheStartedAgent(t *testing.T) {
 		t.Errorf("result %+v", res)
 	}
 }
+
+func TestLocationString(t *testing.T) {
+	for _, c := range []struct {
+		loc  Location
+		want string
+	}{
+		{Location{PaneID: "w1:p1"}, "w1:p1"},
+		{Location{Session: "default", Workspace: "PRs", PaneID: "w1:p1"}, "PRs · w1:p1"},
+		{Location{Session: "work", Workspace: "PRs", PaneID: "w1:p1"}, "work/PRs · w1:p1"},
+		{Location{Session: "work", PaneID: "w1:p1"}, "work/w1:p1"},
+	} {
+		if got := c.loc.String(); got != c.want {
+			t.Errorf("%+v: got %q, want %q", c.loc, got, c.want)
+		}
+	}
+}

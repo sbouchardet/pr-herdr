@@ -136,7 +136,8 @@ Open it from herdr, as a popup:
 | `a` | Check, or uncheck, every PR on screen. |
 | `/` | Filter by key, title or author; `enter` keeps the filter, `esc` clears it. |
 | `enter` | Show the checked PRs and where each opens; `enter` again tracks them. |
-| `esc` (`q`) | Back, clear the filter, or quit. |
+| `esc` | Back from the confirm screen, clear the filter, or quit. |
+| `q` | Clear the filter, or quit, from the list. |
 
 Tracking opens a tab per PR in its destination workspace, starts the agent and
 sends `start_prompt`, one PR after the other. A PR whose agent fails to start

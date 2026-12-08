@@ -97,9 +97,60 @@ To work on pr-herdr itself, see [`docs/development.md`](docs/development.md).
 
 herdr starts the daemon (to start it by hand: `pr-herdr daemon start`).
 
+### Discover
+
+<p align="center">
+  <img src="docs/images/discover.gif" alt="The discover screen: open PRs grouped by the search that found them, one already tracked; four are checked, confirmed, and each gets a new tab with claude started in it" width="100%">
+</p>
+
+`discover` lists the open PRs your `[discover]` searches find, grouped by the
+first search that found each one, and tracks the ones you check. Each row shows
+the PR's CI and review status, and where tracking would open it
+(`→ workspace · agent · prompt`), or the pane of a PR already tracked (`[✓]`).
+The panel below shows the selected PR's author, its search, its destination
+and the `start_prompt` its agent would get.
+
+Open it from herdr, as a popup:
+
+- run the plugin action **PR Herdr: discover PRs**, or
+  `herdr plugin action invoke --plugin pr-herdr discover` from any pane;
+- or bind a key to it in herdr's `config.toml` (a plugin can't declare one),
+  then run `herdr server reload-config`, and
+  `HERDR_SESSION=<name> herdr server reload-config` for every other session
+  that's running:
+
+  ```toml
+  [[keys.command]]
+  key = "prefix+d"
+  type = "plugin_action"
+  command = "pr-herdr.discover"
+  description = "PR Herdr: discover PRs"
+  ```
+
+`pr-herdr discover --ui` draws the same screen in the current terminal.
+
+| Key | What it does |
+|---|---|
+| `↑` `↓` (`k` `j`) | Move. |
+| `space` (`x`) | Check or uncheck the PR, and move down. A tracked PR can't be checked: untrack it from its pane. |
+| `a` | Check, or uncheck, every PR on screen. |
+| `/` | Filter by key, title or author; `enter` keeps the filter, `esc` clears it. |
+| `enter` | Show the checked PRs and where each opens; `enter` again tracks them. |
+| `esc` | Back from the confirm screen, clear the filter, or quit. |
+| `q` | Clear the filter, or quit, from the list. |
+
+Tracking opens a tab per PR in its destination workspace, then starts its agent
+and sends `start_prompt` when those are set, one PR after the other. A PR whose
+tab can't open (no workspace configured, say) isn't tracked and shows `✗`; a PR
+whose agent fails to start or whose prompt fails to send stays tracked, and the
+screen shows the error as a warning. `ctrl+c` while tracking closes after the
+current PR.
+
+### Commands
+
 | Command | What it does | Without the daemon |
 |---|---|---|
-| `pr-herdr discover` | Opens the discover popup in herdr: the open PRs the `[discover]` searches find, the tracked ones checked with their pane. Tracks the PRs you check, each in a new tab; `ctrl+c` while tracking closes after the current PR. `--ui` draws it in the current terminal. | works |
+| `pr-herdr discover` | Opens the discover popup in herdr: the open PRs the `[discover]` searches find, the tracked ones marked `[✓]` with their pane. Tracks the PRs you check, each in a new tab; `ctrl+c` while tracking closes after the current PR. `--ui` draws it in the current terminal. | works |
 | `pr-herdr track <pr>` | Tracks an open PR (`https://github.com/acme/app/pull/7` or `acme/app#7`) and links it to the current pane. A pane can track several PRs. Refuses merged or closed PRs. | fails |
 | `pr-herdr track <pr> --pane w1:p2` | Same, linked to another pane. | fails |
 | `pr-herdr untrack <pr>` | Stops tracking a PR. Its pane stays open, titled `⊘ untracked`. | works |

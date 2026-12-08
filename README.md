@@ -183,6 +183,8 @@ find. In an older `config.toml`:
 
 - remove `enabled` from `[discover]`: config parsing is strict, so it's now an
   error that stops the daemon, `track` and `discover`;
+- remove `only_linked` from `[[rules]]`, for the same reason: every tracked PR
+  has a pane, so the key no longer has anything to skip;
 - replace a rule on `pr.discovered`, which no longer fires, with a
   `start_prompt` in `[defaults]` or the repo's `[[repos]]` entry;
 - give `[defaults]` (or each `[[repos]]` entry) a `workspace`, or discover

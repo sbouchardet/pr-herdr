@@ -115,10 +115,11 @@ type Tracking struct {
 }
 
 // Track links an open PR to to.PaneID, or opens a tab for it from its repo's
-// Destination; either way it labels the PR's tab (or pane), starts the
-// Destination's agent and sends start_prompt. A PR already tracked keeps its
-// pane unless to names one. The PR is stored under GitHub's spelling of its
-// key, whatever case key has.
+// Destination when to names no pane or a pane that tracks another PR; either
+// way it labels the PR's tab (or pane), starts the Destination's agent and
+// sends start_prompt. A PR already tracked keeps its pane unless to names a
+// pane it can take. The PR is stored under GitHub's spelling of its key,
+// whatever case key has.
 func (t *Tracking) Track(ctx context.Context, key string, to Target) (TrackResult, error) {
 	snap, err := t.GH.FetchPR(ctx, key)
 	if err != nil {
@@ -131,12 +132,12 @@ func (t *Tracking) Track(ctx context.Context, key string, to Target) (TrackResul
 		return TrackResult{}, fmt.Errorf("%s is %s; only open PRs can be tracked", key, strings.ToLower(snap.State))
 	}
 	key = snap.Ref()
-	if to.PaneID != "" {
-		return t.link(ctx, key, *snap, to)
-	}
 	st, err := t.Store.Read()
 	if err != nil {
 		return TrackResult{}, err
+	}
+	if to.PaneID != "" && !tracksAnother(st, key, to) {
+		return t.link(ctx, key, *snap, to)
 	}
 	if e, ok := st.PRs[key]; ok && e.PaneID != "" {
 		return TrackResult{Location: Location{Session: e.Session, Workspace: e.Workspace, PaneID: e.PaneID}, AlreadyTracked: true}, nil
@@ -268,6 +269,15 @@ func (t *Tracking) Untrack(ctx context.Context, sel Selection) ([]string, error)
 }
 
 func trackable(s github.Snapshot) bool { return s.State == "OPEN" }
+
+func tracksAnother(st *state.State, key string, to Target) bool {
+	for k, e := range st.PRs {
+		if k != key && e.PaneID == to.PaneID && sameSession(e.Session, to.Session) {
+			return true
+		}
+	}
+	return false
+}
 
 func startPrompt(template string, s github.Snapshot, pane string) string {
 	return diff.Render(template, "", diff.Vars(diff.Event{Key: s.Ref(), Actor: s.Author}, s, pane))

@@ -164,6 +164,48 @@ func TestTrackAlreadyTrackedIntoPaneRelinks(t *testing.T) {
 	}
 }
 
+func TestTrackIntoAPaneTrackingAnotherPROpensATab(t *testing.T) {
+	tr, store, panes := newTracking(t, appConfig, openPR("acme/app", 7), openPR("acme/app", 9))
+	store.st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p2", Session: "default", Source: state.SourceManual}
+	res, err := tr.Track(context.Background(), "acme/app#9", Target{PaneID: "w1:p2", Session: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := panes.kinds(); !slices.Equal(got, []string{"open", "title", "agent", "prompt"}) {
+		t.Fatalf("calls %v", panes.calls)
+	}
+	if !res.OpenedTab || res.Location.PaneID != "w1:p1" {
+		t.Errorf("result %+v", res)
+	}
+	if e := store.st.PRs["acme/app#7"]; e.PaneID != "w1:p2" {
+		t.Fatalf("the other PR moved: %+v", e)
+	}
+}
+
+func TestTrackIntoAPaneOfAnotherSessionTakesIt(t *testing.T) {
+	tr, store, panes := newTracking(t, appConfig, openPR("acme/app", 7), openPR("acme/app", 9))
+	store.st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p2", Session: "work"}
+	if _, err := tr.Track(context.Background(), "acme/app#9", Target{PaneID: "w1:p2", Session: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := panes.kinds(); slices.Contains(got, "open") {
+		t.Fatalf("calls %v", panes.calls)
+	}
+}
+
+func TestTrackIntoABusyPaneOfAPRTrackedElsewhereKeepsItsPane(t *testing.T) {
+	tr, store, panes := newTracking(t, appConfig, openPR("acme/app", 7), openPR("acme/app", 9))
+	store.st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p2", Session: "default"}
+	store.st.PRs["acme/app#9"] = &state.Entry{PaneID: "w5:p1", Session: "default", Workspace: "app PRs"}
+	res, err := tr.Track(context.Background(), "acme/app#9", Target{PaneID: "w1:p2", Session: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.AlreadyTracked || res.Location.PaneID != "w5:p1" || len(panes.calls) != 0 {
+		t.Fatalf("result %+v, calls %v", res, panes.calls)
+	}
+}
+
 func TestTrackRefusesClosedAndMissing(t *testing.T) {
 	merged := openPR("acme/app", 7)
 	merged.State = "MERGED"

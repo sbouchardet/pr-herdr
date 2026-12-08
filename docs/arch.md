@@ -137,7 +137,11 @@ user's choice.
   `track` names the PR's tab after its key, or only the pane when the tab has
   other panes (`LabelPane`), starts the repo's `agent` unless one already runs
   in the pane, and sends `start_prompt` to the pane's agent either way. Running
-  `track` again for the pane the PR already has only refreshes its title.
+  `track` again for the pane the PR already has only refreshes its title. The
+  default is one PR per tab: `track` in a pane that already tracks another PR
+  (same session) opens a new tab from the Destination, as `discover` does, or
+  answers where the PR is if it's already tracked. A pane holding several PRs
+  is only a leftover of older versions.
 - A PR whose session is down: discover fails to open its tab and says so; panes
   of a stopped session are never untracked.
 - **pr-herdr doesn't create worktrees or check out branches**: the user decided

@@ -35,8 +35,8 @@ func trackCmd(e *env) *cobra.Command {
 		Long: "Track a PR (URL or owner/repo#N) in a pane: its events can prompt the pane's agent\n" +
 			"and its status shows as the pane title. The tab is named after the PR (only the pane,\n" +
 			"when the tab has other panes), the repo's agent starts unless one runs in the pane,\n" +
-			"and start_prompt is sent to it. A pane can track several PRs.\n" +
-			"Requires the daemon to be running. To track a PR in a new tab, use discover.",
+			"and start_prompt is sent to it. In a pane that already tracks another PR, the PR gets\n" +
+			"a new tab instead, as in discover. Requires the daemon to be running.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -61,7 +61,14 @@ func trackCmd(e *env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(e.stdout, "tracking %s in pane %s\n", key, res.Location)
+			switch {
+			case res.AlreadyTracked:
+				fmt.Fprintf(e.stdout, "%s is already tracked in pane %s\n", key, res.Location)
+			case res.OpenedTab:
+				fmt.Fprintf(e.stdout, "this pane tracks another PR: tracking %s in a new tab, pane %s\n", key, res.Location)
+			default:
+				fmt.Fprintf(e.stdout, "tracking %s in pane %s\n", key, res.Location)
+			}
 			return nil
 		},
 	}

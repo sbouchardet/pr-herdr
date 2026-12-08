@@ -34,9 +34,19 @@ type TrackedStore interface {
 type Panes interface {
 	OpenTab(ctx context.Context, session, workspace, label, cwd string) (paneID string, err error)
 	SetTitle(ctx context.Context, session, paneID, title string) error
-	PaneWorkspace(ctx context.Context, session, paneID string) (string, error)
+	DescribePane(ctx context.Context, session, paneID string) (PaneInfo, error)
+	LabelPane(ctx context.Context, session, paneID, label string) error
+	// LabelTab renames the tab paneID is in.
+	LabelTab(ctx context.Context, session, paneID, label string) error
 	StartAgent(ctx context.Context, session, paneID, name, kind string) error
 	PromptAgent(ctx context.Context, session, paneID, text string) error
+}
+
+// PaneInfo is what Panes.DescribePane reads about a pane.
+type PaneInfo struct {
+	Workspace string
+	Agent     string   // "" = no agent runs in the pane
+	TabPanes  []string // panes of the pane's tab, the pane included; nil = unknown
 }
 
 // Location is the pane a tracked PR is linked to.
@@ -60,8 +70,9 @@ func (l Location) String() string {
 
 // Target is where Track links a PR.
 type Target struct {
-	PaneID  string // "" = a new tab, from the repo's Destination
-	Session string // session of PaneID; "" = the caller's own
+	PaneID     string // "" = a new tab, from the repo's Destination
+	Session    string // session of PaneID; "" = the caller's own
+	DeferAgent bool   // link and label only; the agent and start_prompt wait for StartAgent
 }
 
 // Selection picks what Untrack removes.
@@ -79,6 +90,7 @@ type TrackResult struct {
 	OpenedTab      bool
 	AgentStarted   bool
 	PromptSent     bool
+	AgentDeferred  bool // Target.DeferAgent held back an agent or start_prompt: call StartAgent
 }
 
 // Tracker starts tracking PRs.
@@ -107,9 +119,11 @@ type Tracking struct {
 }
 
 // Track links an open PR to to.PaneID, or opens a tab for it from its repo's
-// Destination, starts the agent and sends start_prompt. A PR already tracked
-// keeps its pane unless to names one. The PR is stored under GitHub's spelling
-// of its key, whatever case key has.
+// Destination when to names no pane or a pane that tracks another PR; either
+// way it labels the PR's tab (or pane), starts the Destination's agent and
+// sends start_prompt. A PR already tracked keeps its pane unless to names a
+// pane it can take. The PR is stored under GitHub's spelling of its key,
+// whatever case key has.
 func (t *Tracking) Track(ctx context.Context, key string, to Target) (TrackResult, error) {
 	snap, err := t.GH.FetchPR(ctx, key)
 	if err != nil {
@@ -122,12 +136,12 @@ func (t *Tracking) Track(ctx context.Context, key string, to Target) (TrackResul
 		return TrackResult{}, fmt.Errorf("%s is %s; only open PRs can be tracked", key, strings.ToLower(snap.State))
 	}
 	key = snap.Ref()
-	if to.PaneID != "" {
-		return t.link(ctx, key, *snap, to)
-	}
 	st, err := t.Store.Read()
 	if err != nil {
 		return TrackResult{}, err
+	}
+	if to.PaneID != "" && !tracksAnother(st, key, to) {
+		return t.link(ctx, key, *snap, to)
 	}
 	if e, ok := st.PRs[key]; ok && e.PaneID != "" {
 		return TrackResult{Location: Location{Session: e.Session, Workspace: e.Workspace, PaneID: e.PaneID}, AlreadyTracked: true}, nil
@@ -137,21 +151,26 @@ func (t *Tracking) Track(ctx context.Context, key string, to Target) (TrackResul
 
 func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, to Target) (TrackResult, error) {
 	line := diff.StatusLine(snap)
-	workspace, err := t.Panes.PaneWorkspace(ctx, to.Session, to.PaneID)
+	pane, err := t.Panes.DescribePane(ctx, to.Session, to.PaneID)
+	atShell := err == nil && pane.Agent == ""
 	if err != nil {
-		t.Log.Warn("read the pane's workspace", "pr", key, "session", to.Session, "pane", to.PaneID, "err", err)
+		t.Log.Warn("describe the pane", "pr", key, "session", to.Session, "pane", to.PaneID, "err", err)
 	}
 	var left *Location
+	var settled bool
+	var tabLabel string
 	err = t.Store.Update(func(st *state.State) error {
 		e, ok := st.PRs[key]
 		if !ok {
 			e = &state.Entry{Snapshot: &snap}
 			st.PRs[key] = e
 		}
-		if e.PaneID != "" && (e.PaneID != to.PaneID || !sameSession(e.Session, to.Session)) {
+		settled = e.PaneID == to.PaneID && sameSession(e.Session, to.Session)
+		if e.PaneID != "" && !settled {
 			left = &Location{Session: e.Session, PaneID: e.PaneID}
 		}
-		e.Source, e.PaneID, e.Session, e.Workspace, e.PaneTitle = state.SourceManual, to.PaneID, to.Session, workspace, line
+		e.Source, e.PaneID, e.Session, e.Workspace, e.PaneTitle = state.SourceManual, to.PaneID, to.Session, pane.Workspace, line
+		tabLabel = strings.Join(keysIn(st, pane.TabPanes, to.Session), ", ")
 		return nil
 	})
 	if err != nil {
@@ -161,7 +180,37 @@ func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, t
 	if left != nil {
 		t.setTitle(ctx, key, left.Session, left.PaneID, UntrackedTitlePrefix+line)
 	}
-	return TrackResult{Location: Location{Session: to.Session, Workspace: workspace, PaneID: to.PaneID}}, nil
+	res := TrackResult{Location: Location{Session: to.Session, Workspace: pane.Workspace, PaneID: to.PaneID}}
+	if settled {
+		return res, nil
+	}
+	t.label(ctx, key, to, len(pane.TabPanes), tabLabel)
+	d := t.Cfg.DestinationFor(snap.Repo)
+	if to.DeferAgent {
+		res.AgentDeferred = d.Agent != ""
+		return res, nil
+	}
+	return t.brief(ctx, key, snap, d, atShell, res)
+}
+
+// StartAgent does what Track deferred for to.DeferAgent: it starts the
+// Destination's agent in the PR's pane unless one runs there, and sends
+// start_prompt. It fails if the PR is no longer tracked in to.PaneID.
+func (t *Tracking) StartAgent(ctx context.Context, key string, to Target) (TrackResult, error) {
+	st, err := t.Store.Read()
+	if err != nil {
+		return TrackResult{}, err
+	}
+	e, ok := st.PRs[key]
+	if !ok || e.PaneID != to.PaneID || !sameSession(e.Session, to.Session) || e.Snapshot == nil {
+		return TrackResult{}, fmt.Errorf("%s is no longer tracked in pane %s", key, to.PaneID)
+	}
+	pane, err := t.Panes.DescribePane(ctx, to.Session, to.PaneID)
+	if err != nil {
+		t.Log.Warn("describe the pane", "pr", key, "session", to.Session, "pane", to.PaneID, "err", err)
+	}
+	res := TrackResult{Location: Location{Session: e.Session, Workspace: e.Workspace, PaneID: e.PaneID}}
+	return t.brief(ctx, key, *e.Snapshot, t.Cfg.DestinationFor(e.Snapshot.Repo), err == nil && pane.Agent == "", res)
 }
 
 func (t *Tracking) openTab(ctx context.Context, key string, snap github.Snapshot) (TrackResult, error) {
@@ -196,18 +245,25 @@ func (t *Tracking) openTab(ctx context.Context, key string, snap github.Snapshot
 		return TrackResult{Location: *earlier, AlreadyTracked: true}, nil
 	}
 	t.setTitle(ctx, key, d.Session, pane, line)
+	return t.brief(ctx, key, snap, d, true, res)
+}
+
+func (t *Tracking) brief(ctx context.Context, key string, snap github.Snapshot, d config.Destination, startAgent bool, res TrackResult) (TrackResult, error) {
+	loc := res.Location
 	if d.Agent == "" {
 		return res, nil
 	}
-	if err := t.Panes.StartAgent(ctx, d.Session, pane, agentName(snap), d.Agent); err != nil {
-		return res, fmt.Errorf("tracking %s in %s, but starting %s failed: %w", key, res.Location, d.Agent, err)
+	if startAgent {
+		if err := t.Panes.StartAgent(ctx, loc.Session, loc.PaneID, agentName(snap), d.Agent); err != nil {
+			return res, fmt.Errorf("tracking %s in %s, but starting %s failed: %w", key, loc, d.Agent, err)
+		}
+		res.AgentStarted = true
 	}
-	res.AgentStarted = true
 	if d.StartPrompt == "" {
 		return res, nil
 	}
-	if err := t.Panes.PromptAgent(ctx, d.Session, pane, startPrompt(d.StartPrompt, snap, pane)); err != nil {
-		return res, fmt.Errorf("tracking %s in %s, but sending start_prompt failed: %w", key, res.Location, err)
+	if err := t.Panes.PromptAgent(ctx, loc.Session, loc.PaneID, startPrompt(d.StartPrompt, snap, loc.PaneID)); err != nil {
+		return res, fmt.Errorf("tracking %s in %s, but sending start_prompt failed: %w", key, loc, err)
 	}
 	res.PromptSent = true
 	return res, nil
@@ -241,7 +297,47 @@ func (t *Tracking) Untrack(ctx context.Context, sel Selection) ([]string, error)
 	return keys, nil
 }
 
+func (t *Tracking) label(ctx context.Context, key string, to Target, tabPanes int, tabLabel string) {
+	switch tabPanes {
+	case 0:
+		return
+	case 1:
+		tabLabel = key
+	default:
+		if err := t.Panes.LabelPane(ctx, to.Session, to.PaneID, key); err != nil {
+			t.Log.Warn("label the pane", "pr", key, "session", to.Session, "pane", to.PaneID, "err", err)
+		}
+	}
+	if err := t.Panes.LabelTab(ctx, to.Session, to.PaneID, tabLabel); err != nil {
+		t.Log.Warn("label the tab", "pr", key, "session", to.Session, "pane", to.PaneID, "err", err)
+	}
+}
+
+func keysIn(st *state.State, panes []string, session string) []string {
+	var keys []string
+	for _, p := range panes {
+		var inPane []string
+		for k, e := range st.PRs {
+			if e.PaneID == p && sameSession(e.Session, session) {
+				inPane = append(inPane, k)
+			}
+		}
+		sort.Strings(inPane)
+		keys = append(keys, inPane...)
+	}
+	return keys
+}
+
 func trackable(s github.Snapshot) bool { return s.State == "OPEN" }
+
+func tracksAnother(st *state.State, key string, to Target) bool {
+	for k, e := range st.PRs {
+		if k != key && e.PaneID == to.PaneID && sameSession(e.Session, to.Session) {
+			return true
+		}
+	}
+	return false
+}
 
 func startPrompt(template string, s github.Snapshot, pane string) string {
 	return diff.Render(template, "", diff.Vars(diff.Event{Key: s.Ref(), Actor: s.Author}, s, pane))

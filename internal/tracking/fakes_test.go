@@ -79,18 +79,39 @@ func clone(st *state.State) *state.State {
 }
 
 type fakePanes struct {
-	calls      []string
-	tabs       int
-	failOpen   bool
-	failTitle  bool
-	onOpen     func()
-	workspaces map[string]string
-	failAgent  bool
-	failPrompt bool
+	calls        []string
+	tabs         int
+	failOpen     bool
+	failTitle    bool
+	onOpen       func()
+	infos        map[string]PaneInfo
+	failDescribe bool
+	failLabel    bool
+	failAgent    bool
+	failPrompt   bool
 }
 
-func (p *fakePanes) PaneWorkspace(_ context.Context, _, pane string) (string, error) {
-	return p.workspaces[pane], nil
+func (p *fakePanes) DescribePane(_ context.Context, _, pane string) (PaneInfo, error) {
+	if p.failDescribe {
+		return p.infos[pane], errors.New("herdr workspace list: timeout")
+	}
+	return p.infos[pane], nil
+}
+
+func (p *fakePanes) LabelPane(_ context.Context, session, pane, label string) error {
+	p.record("label", session, pane, label)
+	if p.failLabel {
+		return errors.New("pane_not_found")
+	}
+	return nil
+}
+
+func (p *fakePanes) LabelTab(_ context.Context, session, pane, label string) error {
+	p.record("tablabel", session, pane, label)
+	if p.failLabel {
+		return errors.New("pane_not_found")
+	}
+	return nil
 }
 
 func (p *fakePanes) record(parts ...string) { p.calls = append(p.calls, strings.Join(parts, " | ")) }

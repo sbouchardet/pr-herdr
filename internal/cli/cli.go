@@ -8,7 +8,9 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -165,6 +167,31 @@ func (e *env) discoverLog() (*slog.Logger, func(), error) {
 		return nil, nil, err
 	}
 	return slog.New(slog.NewTextHandler(f, nil)), func() { _ = f.Close() }, nil
+}
+
+// detach runs the binary with args in a new session, its output appended to
+// track.log, and returns that log's path without waiting.
+func (e *env) detach(args ...string) (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(e.paths.Dir, 0o755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(e.paths.Dir, "track.log")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	cmd := exec.Command(exe, args...)
+	cmd.Stdout, cmd.Stderr = f, f
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	return path, cmd.Process.Release()
 }
 
 // untracker wires a Tracker for Untrack only, which needs neither the config

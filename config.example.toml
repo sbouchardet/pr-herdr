@@ -47,10 +47,12 @@ action = "notify"
 #                 can't be tracked from discover.
 #   cwd           directory the PR's tab opens in
 #   agent         agent started in the tab (`herdr agent start --kind`: claude,
-#                 codex, opencode, gemini, …); needs workspace
-#   start_prompt  sent to the agent once, when discover opens the tab (template
+#                 codex, opencode, gemini, …); needs workspace. `pr-herdr
+#                 track` starts it in the current pane unless one runs there.
+#   start_prompt  sent to the agent once, when discover opens the tab or
+#                 `pr-herdr track` links the PR to a pane (template
 #                 placeholders, {actor} = the PR's author); needs agent. Omit
-#                 it to start the agent idle. `pr-herdr track` never sends it.
+#                 it to start the agent idle.
 # Closing a tracked PR's pane untracks it; `pr-herdr untrack` keeps the pane.
 
 [defaults]

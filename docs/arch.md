@@ -63,12 +63,13 @@ the herdr client.
 
 ### State, config and token
 
-- The state (`state.json`, daemon files, `discover.log`) lives in `~/.local/state/pr-herdr`
+- The state (`state.json`, daemon files, `discover.log`, `track.log`) lives in `~/.local/state/pr-herdr`
   (`PR_HERDR_STATE_DIR` overrides it). It **ignores `HERDR_PLUGIN_STATE_DIR` on
   purpose**: `track` runs in pane shells, which lack the plugin env vars, and must
   share the state with the daemon. Every write goes through `Store.Update` (flock
   and atomic rename); GitHub calls stay outside the lock. `discover` logs to
-  `discover.log` there, because stderr would draw over its screen.
+  `discover.log` there, because stderr would draw over its screen; the agent
+  step `track` leaves to a detached process logs to `track.log`.
 - The config dir is **always herdr's**: `HERDR_PLUGIN_CONFIG_DIR`, else what
   `herdr plugin config-dir pr-herdr` answers, else the same path built with
   herdr's rule (`$XDG_CONFIG_HOME/herdr/plugins/config/pr-herdr`). Never a
@@ -129,9 +130,21 @@ user's choice.
   where a picked PR opens; the first matching `[[repos]]` entry overrides each
   field it sets (`Config.DestinationFor`). `agent` needs a `workspace` and
   `start_prompt` needs an `agent`, checked on the merged values.
-- `start_prompt` is sent once, when `discover` opens the tab, so a PR picked
-  when it's already waiting for review still gets a first prompt. `track` into
-  an existing pane never sends it: an agent may be busy there.
+- `start_prompt` is sent once, when `discover` opens the tab or `track` links
+  the PR to a pane, so a PR picked when it's already waiting for review still
+  gets a first prompt.
+- Until 2026-12-08 `track` only linked and titled the pane: an agent may be busy
+  there. The user reversed it to bring `track` close to `discover`: `track`
+  names the PR's tab after its key (`LabelTab`). When the tab has other panes
+  (`PaneInfo.TabPanes`), it names the pane after the key (`LabelPane`) and the
+  tab after the PRs of its panes, comma-separated, in pane order. The core
+  decides, because the tab's name needs the state. It starts the repo's `agent`
+  unless one already runs in the pane, and sends `start_prompt` to the pane's
+  agent either way. Running `track` again for the pane the PR already has only
+  refreshes its title. The default is one PR per tab: `track` in a pane that
+  already tracks another PR (same session) opens a new tab from the Destination,
+  as `discover` does, or answers where the PR is if it's already tracked. A pane
+  holding several PRs is only a leftover of older versions.
 - A PR whose session is down: discover fails to open its tab and says so; panes
   of a stopped session are never untracked.
 - **pr-herdr doesn't create worktrees or check out branches**: the user decided
@@ -139,6 +152,37 @@ user's choice.
   tell the agent what to do.
 - Per-event prompts live in rules (`[[repos.rules]]`); there's no separate
   prompts table.
+
+### The agent of `track`'s own pane
+
+`track` runs in the pane it links, so that pane's shell isn't free until the
+command exits: herdr answers `agent start` with `agent_pane_busy`
+(`herdr.ErrPaneBusy`). For its own pane, `track` passes `Target.DeferAgent`:
+`Track` links and labels and returns `AgentDeferred`, and `track` launches
+`pr-herdr track brief <pr> --pane <id>` detached (`Setsid`, as `daemon start`
+does). That process retries `Tracking.StartAgent` while herdr answers
+`agent_pane_busy` (every 500 ms, up to 60 s): it checks that the PR is still
+in the pane, starts the agent unless one runs there, and sends `start_prompt`.
+A failure goes to `track.log` and a herdr notification. `track --pane` with
+another pane, and discover's new tabs, do the agent step in-process.
+
+The user chose to keep this in the commands, as discover does, over
+delegating it to the daemon. The trade-off, to revisit if more operations
+need to wait on herdr or the detached processes multiply:
+
+- **In the commands (chosen).** Each command does its own herdr work and
+  reports it where the user is: discover marks each PR ✓ or warns, `track`
+  prints the error. The daemon stays "poll and react", with no new
+  `daemon.sock` request. The cost: the own-pane case needs a detached process
+  whose outcome only reaches the user through `track.log` and a notification,
+  and commands write to herdr at the same time as the daemon's cycles.
+- **Delegated to the daemon.** One long-lived process would own every herdr
+  write: it could wait for a pane across cycles, order agent steps against its
+  own title writes, and log everything to `daemon.log`, with no re-exec. The
+  cost: a new `daemon.sock` request and the daemon waiting on panes inside
+  `Serve`; commands become clients whose result arrives later (discover could
+  no longer show the agent step per PR); a daemon restart drops pending work;
+  and the daemon must reach every pane's session.
 
 ### Plugin manifest
 
@@ -177,7 +221,8 @@ choice). `[[startup]]` runs `daemon start` on every herdr server start.
 ## herdr behavior (0.9.5)
 
 Verified against a live herdr:
-- `ping`, `workspace list/create`, `tab create/rename`, `pane get`;
+- `ping`, `workspace list/create`, `tab create/rename`, `pane get`,
+  `pane list`;
 - `pane report-metadata --title` (shows as the pane title);
 - `agent start` and `agent prompt` (the agent answered);
 - the herdr CLI honors `HERDR_SOCKET_PATH`;
@@ -189,6 +234,7 @@ herdr rejects agent names outside `^[a-z][a-z0-9_-]{0,31}$` (`agentName`). The
 JSON shapes of these commands come from `herdr api schema --json`.
 
 Not verified yet:
+- `pane rename` (`LabelPane`) and `pane list --workspace` (`DescribePane`);
 - whether a `notification show` is visible (it returns success);
 - whether pane shells get `HERDR_PANE_ID` and `HERDR_SESSION`;
 - a second *running* herdr session (only a stopped one was tried).

@@ -21,6 +21,7 @@ type fakeGH struct {
 	prs       map[string]*github.Snapshot
 	searches  map[string][]string
 	failQuery map[string]bool
+	failFetch map[string]bool
 }
 
 func (f *fakeGH) SearchPRs(_ context.Context, q string) ([]string, error) {
@@ -33,6 +34,9 @@ func (f *fakeGH) SearchPRs(_ context.Context, q string) ([]string, error) {
 func (f *fakeGH) FetchPR(_ context.Context, key string) (*github.Snapshot, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failFetch[key] {
+		return nil, errors.New("GitHub HTTP 502: bad gateway")
+	}
 	for k, pr := range f.prs {
 		if strings.EqualFold(k, key) {
 			return pr, nil

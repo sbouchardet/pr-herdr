@@ -3,6 +3,7 @@ package tracking
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/sbouchardet/pr-herdr/internal/config"
@@ -63,8 +64,10 @@ func (d *Discovery) Suggest(ctx context.Context) ([]Suggestion, error) {
 	if err != nil {
 		return nil, err
 	}
-	snaps, fetchErrs := d.fetchAll(ctx, keys)
-	errs = append(errs, fetchErrs...)
+	snaps, err := d.fetchAll(ctx, keys)
+	if err != nil {
+		errs = append(errs, err)
+	}
 
 	out := make([]Suggestion, 0, len(keys))
 	for i, k := range keys {
@@ -82,7 +85,7 @@ func (d *Discovery) Suggest(ctx context.Context) ([]Suggestion, error) {
 	return out, errors.Join(errs...)
 }
 
-func (d *Discovery) fetchAll(ctx context.Context, keys []string) ([]*github.Snapshot, []error) {
+func (d *Discovery) fetchAll(ctx context.Context, keys []string) ([]*github.Snapshot, error) {
 	snaps := make([]*github.Snapshot, len(keys))
 	errs := make([]error, len(keys))
 	slots := make(chan struct{}, maxConcurrentFetches)
@@ -92,7 +95,11 @@ func (d *Discovery) fetchAll(ctx context.Context, keys []string) ([]*github.Snap
 		slots <- struct{}{}
 		go func() {
 			defer func() { <-slots; wg.Done() }()
-			snaps[i], errs[i] = d.GH.FetchPR(ctx, k)
+			snap, err := d.GH.FetchPR(ctx, k)
+			if err != nil {
+				err = fmt.Errorf("fetch %s: %w", k, err)
+			}
+			snaps[i], errs[i] = snap, err
 		}()
 	}
 	wg.Wait()
@@ -102,5 +109,8 @@ func (d *Discovery) fetchAll(ctx context.Context, keys []string) ([]*github.Snap
 			failed = append(failed, err)
 		}
 	}
-	return snaps, failed
+	if len(failed) == 0 {
+		return snaps, nil
+	}
+	return snaps, fmt.Errorf("%d PRs failed to load: %w", len(failed), failed[0])
 }

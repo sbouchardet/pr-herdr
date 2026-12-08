@@ -134,3 +134,16 @@ func TestSuggestSkipsClosedPR(t *testing.T) {
 		t.Fatalf("got %v", keysOf(got))
 	}
 }
+
+func TestSuggestSummarizesFetchFailures(t *testing.T) {
+	d, gh, _ := newDiscovery(t, map[string][]string{"author:@me": {"acme/app#7", "acme/app#8", "acme/app#9"}},
+		openPR("acme/app", 7), openPR("acme/app", 8), openPR("acme/app", 9))
+	gh.failFetch = map[string]bool{"acme/app#7": true, "acme/app#9": true}
+	got, err := d.Suggest(context.Background())
+	if err == nil || err.Error() != "2 PRs failed to load: fetch acme/app#7: GitHub HTTP 502: bad gateway" {
+		t.Fatalf("got %v", err)
+	}
+	if !slices.Equal(keysOf(got), []string{"acme/app#8@author:@me"}) {
+		t.Fatalf("got %v", keysOf(got))
+	}
+}

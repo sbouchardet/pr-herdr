@@ -113,7 +113,7 @@ and the `start_prompt` its agent would get.
 Open it from herdr, as a popup:
 
 - run the plugin action **PR Herdr: discover PRs**, or
-  `herdr plugin action invoke pr-herdr.discover` from any pane;
+  `herdr plugin action invoke --plugin pr-herdr discover` from any pane;
 - or bind a key to it in herdr's `config.toml` (a plugin can't declare one),
   then run `herdr server reload-config`, and
   `HERDR_SESSION=<name> herdr server reload-config` for every other session

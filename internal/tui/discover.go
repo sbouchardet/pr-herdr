@@ -135,8 +135,8 @@ func (m model) filterKey(k tea.KeyMsg) model {
 	case tea.KeyEnter:
 		m.filtering = false
 	case tea.KeyBackspace:
-		if m.filter != "" {
-			m.filter = m.filter[:len(m.filter)-1]
+		if r := []rune(m.filter); len(r) > 0 {
+			m.filter = string(r[:len(r)-1])
 		}
 	case tea.KeyRunes, tea.KeySpace:
 		m.filter += string(k.Runes)

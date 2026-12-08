@@ -168,3 +168,12 @@ func TestFilterNarrowsRows(t *testing.T) {
 		t.Fatal("space checked the wrong row after filtering")
 	}
 }
+
+func TestFilterBackspaceRemovesAWholeAccentedLetter(t *testing.T) {
+	m := loaded(t, &fakeTracker{}, suggestion("acme/app", 7, "Ação", nil))
+	m, _ = press(m, "/", "a", "ç")
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	if got := next.(model).filter; got != "a" {
+		t.Fatalf("filter %q", got)
+	}
+}

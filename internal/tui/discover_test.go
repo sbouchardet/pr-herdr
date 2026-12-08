@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/sbouchardet/pr-herdr/internal/config"
 	"github.com/sbouchardet/pr-herdr/internal/github"
@@ -175,5 +176,20 @@ func TestFilterBackspaceRemovesAWholeAccentedLetter(t *testing.T) {
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
 	if got := next.(model).filter; got != "a" {
 		t.Fatalf("filter %q", got)
+	}
+}
+
+func TestNarrowPopupFitsTheScreen(t *testing.T) {
+	m := loaded(t, &fakeTracker{}, suggestion("acme/longer-name", 7, "A title long enough to need cutting", nil))
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 70, Height: 20})
+	view := next.(model).View()
+	lines := strings.Split(view, "\n")
+	if len(lines) > 20 {
+		t.Fatalf("%d lines for a 20-line screen:\n%s", len(lines), view)
+	}
+	for _, l := range lines {
+		if w := lipgloss.Width(l); w > 70 {
+			t.Fatalf("line of width %d: %q", w, l)
+		}
 	}
 }

@@ -25,26 +25,37 @@ var (
 )
 
 const (
-	detailLines = 4
-	minKeyWidth = 16
-	maxKeyWidth = 36
-	statusWidth = 16
-	rightWidth  = 30
+	detailLines   = 4
+	minKeyWidth   = 16
+	maxKeyWidth   = 36
+	statusWidth   = 16
+	rightWidth    = 30
+	minTitleWidth = 20
 )
 
 func (m model) View() string {
 	w := max(m.width, 40)
 	head := styleTitle.Render("PR Herdr · discover")
+	var view string
 	switch m.phase {
 	case phaseLoading:
-		return head + "\n\n " + m.spin.View() + " running the [discover] searches…"
+		view = head + "\n\n " + m.spin.View() + " running the [discover] searches…"
 	case phaseList:
-		return m.viewList(head, w)
+		view = m.viewList(head, w)
 	case phaseConfirm:
-		return m.viewConfirm(head, w)
+		view = m.viewConfirm(head, w)
 	default:
-		return m.viewTracking(head, w)
+		view = m.viewTracking(head, w)
 	}
+	return fitWidth(view, w)
+}
+
+func fitWidth(view string, w int) string {
+	lines := strings.Split(view, "\n")
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, w, "")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (m model) viewList(head string, w int) string {
@@ -129,7 +140,11 @@ func (m model) row(s tracking.Suggestion, cursor bool, w int) string {
 		box = styleAccent.Render("[x]")
 	}
 	keyW := m.keyWidth()
-	titleW := max(w-(2+4+keyW+1+statusWidth+2+rightWidth)-1, 10)
+	rightW := rightWidth
+	if w-(2+4+keyW+1+statusWidth+2+rightW)-1 < minTitleWidth {
+		rightW = 0
+	}
+	titleW := max(w-(2+4+keyW+1+statusWidth+2+rightW)-1, 10)
 	title := ansi.Truncate(s.Snapshot.Title, titleW, "…")
 	if s.Snapshot.Draft {
 		title = styleDim.Render(ansi.Truncate("draft · "+s.Snapshot.Title, titleW, "…"))
@@ -137,8 +152,10 @@ func (m model) row(s tracking.Suggestion, cursor bool, w int) string {
 	line := pointer + box + " " +
 		pad(ansi.Truncate(s.Key, keyW, "…"), keyW) + " " +
 		pad(title, titleW) + " " +
-		pad(statusBadge(s), statusWidth) + "  " +
-		ansi.Truncate(m.rightInfo(s), rightWidth, "…")
+		pad(statusBadge(s), statusWidth)
+	if rightW > 0 {
+		line += "  " + ansi.Truncate(m.rightInfo(s), rightW, "…")
+	}
 	if cursor {
 		return styleCursor.Width(w).Render(line)
 	}

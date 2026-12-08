@@ -73,6 +73,7 @@ type fakePanes struct {
 	tabs      int
 	failOpen  bool
 	failTitle bool
+	onOpen    func()
 }
 
 func (p *fakePanes) record(parts ...string) { p.calls = append(p.calls, strings.Join(parts, " | ")) }
@@ -81,6 +82,9 @@ func (p *fakePanes) OpenTab(_ context.Context, session, workspace, label, cwd st
 	p.record("open", session, workspace, label, cwd)
 	if p.failOpen {
 		return "", errors.New("herdr down")
+	}
+	if p.onOpen != nil {
+		p.onOpen()
 	}
 	p.tabs++
 	return fmt.Sprintf("w%d:p1", p.tabs), nil

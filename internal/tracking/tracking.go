@@ -149,7 +149,12 @@ func (t *Tracking) openTab(ctx context.Context, key string, snap github.Snapshot
 	}
 	loc := Location{Session: d.Session, Workspace: d.Workspace, PaneID: pane}
 	line := diff.StatusLine(snap)
+	var earlier *Location
 	err = t.Store.Update(func(st *state.State) error {
+		if e, ok := st.PRs[key]; ok && e.PaneID != "" {
+			earlier = &Location{Session: e.Session, Workspace: e.Workspace, PaneID: e.PaneID}
+			return nil
+		}
 		st.PRs[key] = &state.Entry{
 			Source: state.SourceDiscovered, Snapshot: &snap, PaneTitle: line,
 			PaneID: pane, Session: d.Session, Workspace: d.Workspace,
@@ -158,6 +163,10 @@ func (t *Tracking) openTab(ctx context.Context, key string, snap github.Snapshot
 	})
 	if err != nil {
 		return Location{}, err
+	}
+	if earlier != nil {
+		t.setTitle(ctx, key, d.Session, pane, UntrackedTitlePrefix+line)
+		return *earlier, nil
 	}
 	t.setTitle(ctx, key, d.Session, pane, line)
 	if d.Agent == "" {

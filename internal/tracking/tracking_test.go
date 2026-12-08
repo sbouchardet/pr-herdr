@@ -248,3 +248,31 @@ func TestTrackStoresTheCanonicalKey(t *testing.T) {
 		t.Fatalf("entries %v", store.st.PRs)
 	}
 }
+
+func TestTrackKeepsALinkMadeWhileTheTabOpened(t *testing.T) {
+	pr := openPR("acme/app", 7)
+	tr, store, panes := newTracking(t, appConfig, pr)
+	panes.onOpen = func() {
+		_ = store.Update(func(st *state.State) error {
+			st.PRs["acme/app#7"] = &state.Entry{PaneID: "w5:p5", Session: "work", Snapshot: pr}
+			return nil
+		})
+	}
+	loc, err := tr.Track(context.Background(), "acme/app#7", Target{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := store.st.PRs["acme/app#7"]; e.PaneID != "w5:p5" || e.Session != "work" {
+		t.Fatalf("entry %+v", e)
+	}
+	if loc != (Location{Session: "work", PaneID: "w5:p5"}) {
+		t.Errorf("location %+v", loc)
+	}
+	want := []string{
+		"open | default | app PRs | acme/app#7 | /src/app",
+		"title | default | w1:p1 | " + UntrackedTitlePrefix + diff.StatusLine(*pr),
+	}
+	if !slices.Equal(panes.calls, want) {
+		t.Fatalf("calls:\n%s", strings.Join(panes.calls, "\n"))
+	}
+}

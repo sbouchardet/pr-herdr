@@ -34,6 +34,7 @@ type TrackedStore interface {
 type Panes interface {
 	OpenTab(ctx context.Context, session, workspace, label, cwd string) (paneID string, err error)
 	SetTitle(ctx context.Context, session, paneID, title string) error
+	PaneWorkspace(ctx context.Context, session, paneID string) (string, error)
 	StartAgent(ctx context.Context, session, paneID, name, kind string) error
 	PromptAgent(ctx context.Context, session, paneID, text string) error
 }
@@ -41,7 +42,7 @@ type Panes interface {
 // Location is the pane a tracked PR is linked to.
 type Location struct {
 	Session   string
-	Workspace string // "" = unknown (tracked into an existing pane)
+	Workspace string // "" = unknown (herdr could not say, or a 0.1 entry)
 	PaneID    string
 }
 
@@ -122,8 +123,12 @@ func (t *Tracking) Track(ctx context.Context, key string, to Target) (Location, 
 
 func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, to Target) (Location, error) {
 	line := diff.StatusLine(snap)
+	workspace, err := t.Panes.PaneWorkspace(ctx, to.Session, to.PaneID)
+	if err != nil {
+		t.Log.Warn("read the pane's workspace", "pr", key, "session", to.Session, "pane", to.PaneID, "err", err)
+	}
 	var left *Location
-	err := t.Store.Update(func(st *state.State) error {
+	err = t.Store.Update(func(st *state.State) error {
 		e, ok := st.PRs[key]
 		if !ok {
 			e = &state.Entry{Snapshot: &snap}
@@ -132,7 +137,7 @@ func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, t
 		if e.PaneID != "" && (e.PaneID != to.PaneID || !sameSession(e.Session, to.Session)) {
 			left = &Location{Session: e.Session, PaneID: e.PaneID}
 		}
-		e.Source, e.PaneID, e.Session, e.Workspace, e.PaneTitle = state.SourceManual, to.PaneID, to.Session, "", line
+		e.Source, e.PaneID, e.Session, e.Workspace, e.PaneTitle = state.SourceManual, to.PaneID, to.Session, workspace, line
 		return nil
 	})
 	if err != nil {
@@ -142,7 +147,7 @@ func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, t
 	if left != nil {
 		t.setTitle(ctx, key, left.Session, left.PaneID, UntrackedTitlePrefix+line)
 	}
-	return Location{Session: to.Session, PaneID: to.PaneID}, nil
+	return Location{Session: to.Session, Workspace: workspace, PaneID: to.PaneID}, nil
 }
 
 func (t *Tracking) openTab(ctx context.Context, key string, snap github.Snapshot) (Location, error) {

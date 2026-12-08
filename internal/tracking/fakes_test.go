@@ -75,11 +75,16 @@ func clone(st *state.State) *state.State {
 }
 
 type fakePanes struct {
-	calls     []string
-	tabs      int
-	failOpen  bool
-	failTitle bool
-	onOpen    func()
+	calls      []string
+	tabs       int
+	failOpen   bool
+	failTitle  bool
+	onOpen     func()
+	workspaces map[string]string
+}
+
+func (p *fakePanes) PaneWorkspace(_ context.Context, _, pane string) (string, error) {
+	return p.workspaces[pane], nil
 }
 
 func (p *fakePanes) record(parts ...string) { p.calls = append(p.calls, strings.Join(parts, " | ")) }

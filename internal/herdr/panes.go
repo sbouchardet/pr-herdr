@@ -16,6 +16,11 @@ func (p Panes) SetTitle(ctx context.Context, session, paneID, title string) erro
 	return p.Client.In(session).SetPaneTitle(ctx, paneID, title)
 }
 
+// PaneWorkspace implements tracking.Panes.
+func (p Panes) PaneWorkspace(ctx context.Context, session, paneID string) (string, error) {
+	return p.Client.In(session).PaneWorkspace(ctx, paneID)
+}
+
 // StartAgent implements tracking.Panes.
 func (p Panes) StartAgent(ctx context.Context, session, paneID, name, kind string) error {
 	return p.Client.In(session).StartAgent(ctx, paneID, name, kind)

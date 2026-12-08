@@ -24,6 +24,7 @@ type Fake struct {
 	Panes        map[string]bool // nil = every pane exists
 	FailPrompt   bool
 	FailOpen     bool
+	Workspaces   map[string]string // pane id → workspace label, for PaneWorkspace
 	tabs         int
 }
 
@@ -151,6 +152,11 @@ func (f *Fake) open(sess, workspace, label, cwd string) (string, error) {
 	defer f.mu.Unlock()
 	f.tabs++
 	return fmt.Sprintf("t%d:p1", f.tabs), nil
+}
+
+// PaneWorkspace implements herdr.Client.
+func (f *Fake) PaneWorkspace(_ context.Context, pane string) (string, error) {
+	return f.Workspaces[pane], nil
 }
 
 // StartAgent implements herdr.Client.

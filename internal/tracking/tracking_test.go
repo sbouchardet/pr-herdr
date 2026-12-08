@@ -322,3 +322,18 @@ func TestRelinkToTheSamePaneKeepsItsTitle(t *testing.T) {
 		t.Fatalf("calls %v", panes.calls)
 	}
 }
+
+func TestTrackIntoPaneRecordsItsWorkspace(t *testing.T) {
+	tr, store, panes := newTracking(t, appConfig, openPR("acme/app", 7))
+	panes.workspaces = map[string]string{"w1:p2": "reviews"}
+	loc, err := tr.Track(context.Background(), "acme/app#7", Target{PaneID: "w1:p2", Session: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loc != (Location{Session: "default", Workspace: "reviews", PaneID: "w1:p2"}) {
+		t.Errorf("location %+v", loc)
+	}
+	if e := store.st.PRs["acme/app#7"]; e.Workspace != "reviews" {
+		t.Fatalf("entry %+v", e)
+	}
+}

@@ -32,6 +32,8 @@ type Client interface {
 	// OpenTab opens a tab labelled label in the workspace labelled workspace
 	// (created if missing), with cwd as its directory, and returns its pane id.
 	OpenTab(ctx context.Context, workspace, label, cwd string) (paneID string, err error)
+	// PaneWorkspace returns the label of the workspace the pane is in.
+	PaneWorkspace(ctx context.Context, paneID string) (string, error)
 	// StartAgent starts an agent of the given kind in a pane at a shell prompt.
 	StartAgent(ctx context.Context, paneID, name, kind string) error
 	// OpenPluginPane opens a pane entrypoint of a plugin with the placement its manifest sets, focused.
@@ -101,18 +103,9 @@ func (c CLI) call(ctx context.Context, timeout time.Duration, args ...string) (j
 
 // OpenTab implements Client.
 func (c CLI) OpenTab(ctx context.Context, workspace, label, cwd string) (string, error) {
-	res, err := c.call(ctx, 30*time.Second, "workspace", "list")
+	workspaces, err := c.workspaces(ctx)
 	if err != nil {
 		return "", err
-	}
-	var list struct {
-		Workspaces []struct {
-			ID    string `json:"workspace_id"`
-			Label string `json:"label"`
-		} `json:"workspaces"`
-	}
-	if err := json.Unmarshal(res, &list); err != nil {
-		return "", fmt.Errorf("herdr workspace list: %w", err)
 	}
 	var created struct {
 		Tab struct {
@@ -128,7 +121,7 @@ func (c CLI) OpenTab(ctx context.Context, workspace, label, cwd string) (string,
 		}
 		return append(args, "--no-focus")
 	}
-	for _, w := range list.Workspaces {
+	for _, w := range workspaces {
 		if w.Label == workspace {
 			res, err := c.call(ctx, 30*time.Second, withCwd("tab", "create", "--workspace", w.ID, "--label", label)...)
 			if err != nil {
@@ -141,7 +134,7 @@ func (c CLI) OpenTab(ctx context.Context, workspace, label, cwd string) (string,
 		}
 	}
 	// A new workspace comes with a first tab: use it for this PR.
-	res, err = c.call(ctx, 30*time.Second, withCwd("workspace", "create", "--label", workspace)...)
+	res, err := c.call(ctx, 30*time.Second, withCwd("workspace", "create", "--label", workspace)...)
 	if err != nil {
 		return "", err
 	}
@@ -152,6 +145,51 @@ func (c CLI) OpenTab(ctx context.Context, workspace, label, cwd string) (string,
 		return "", err
 	}
 	return created.RootPane.ID, nil
+}
+
+// PaneWorkspace implements Client.
+func (c CLI) PaneWorkspace(ctx context.Context, paneID string) (string, error) {
+	res, err := c.call(ctx, 30*time.Second, "pane", "get", paneID)
+	if err != nil {
+		return "", err
+	}
+	var info struct {
+		Pane struct {
+			WorkspaceID string `json:"workspace_id"`
+		} `json:"pane"`
+	}
+	if err := json.Unmarshal(res, &info); err != nil || info.Pane.WorkspaceID == "" {
+		return "", fmt.Errorf("herdr pane get: unexpected answer %s", res)
+	}
+	workspaces, err := c.workspaces(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, w := range workspaces {
+		if w.ID == info.Pane.WorkspaceID {
+			return w.Label, nil
+		}
+	}
+	return "", fmt.Errorf("herdr: pane %s is in workspace %s, which workspace list doesn't show", paneID, info.Pane.WorkspaceID)
+}
+
+type workspace struct {
+	ID    string `json:"workspace_id"`
+	Label string `json:"label"`
+}
+
+func (c CLI) workspaces(ctx context.Context) ([]workspace, error) {
+	res, err := c.call(ctx, 30*time.Second, "workspace", "list")
+	if err != nil {
+		return nil, err
+	}
+	var list struct {
+		Workspaces []workspace `json:"workspaces"`
+	}
+	if err := json.Unmarshal(res, &list); err != nil {
+		return nil, fmt.Errorf("herdr workspace list: %w", err)
+	}
+	return list.Workspaces, nil
 }
 
 // StartAgent implements Client. herdr waits for the agent to be ready, hence the long timeout.

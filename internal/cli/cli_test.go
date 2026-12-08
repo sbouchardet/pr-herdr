@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sbouchardet/pr-herdr/internal/daemon"
+	"github.com/sbouchardet/pr-herdr/internal/github"
 	"github.com/sbouchardet/pr-herdr/internal/herdr/herdrtest"
 	"github.com/sbouchardet/pr-herdr/internal/state"
 )
@@ -47,8 +49,31 @@ func TestTrackRequiresDaemon(t *testing.T) {
 func TestTrackNeedsPane(t *testing.T) {
 	e, _ := testEnv(t)
 	t.Setenv("HERDR_PANE_ID", "")
-	if err := run(e, "track", "acme/app#7"); err == nil || !strings.Contains(err.Error(), "--no-pane") {
+	if err := run(e, "track", "acme/app#7"); err == nil || !strings.Contains(err.Error(), "not inside a herdr pane: pass --pane ID") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestTrackNoPaneFlagIsGone(t *testing.T) {
+	e, _ := testEnv(t)
+	if err := run(e, "track", "acme/app#7", "--no-pane"); err == nil || !strings.Contains(err.Error(), "unknown flag: --no-pane") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestUntrackKeepsPaneTitle(t *testing.T) {
+	e, _ := testEnv(t)
+	snap := &github.Snapshot{Repo: "acme/app", Number: 7, State: "OPEN"}
+	_ = e.store.Update(func(st *state.State) error {
+		st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p1", Snapshot: snap}
+		return nil
+	})
+	if err := run(e, "untrack", "acme/app#7"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"title | w1:p1 | ⊘ untracked · PR #7"}
+	if got := e.herdr.(*herdrtest.Fake).Recorded(); !slices.Equal(got, want) {
+		t.Fatalf("herdr calls %q", got)
 	}
 }
 

@@ -22,18 +22,17 @@ import (
 	"github.com/sbouchardet/pr-herdr/internal/diff"
 	"github.com/sbouchardet/pr-herdr/internal/github"
 	"github.com/sbouchardet/pr-herdr/internal/poller"
-	"github.com/sbouchardet/pr-herdr/internal/state"
+	"github.com/sbouchardet/pr-herdr/internal/tracking"
 )
 
 func trackCmd(e *env) *cobra.Command {
 	var pane string
-	var noPane bool
 	c := &cobra.Command{
 		Use:   "track <pr>",
 		Short: "Track a PR and link it to a pane (default: the current pane)",
-		Long: "Track a PR (URL or owner/repo#N). Linked PRs can prompt the pane's agent and show\n" +
-			"their status as the pane title; --no-pane tracks it for notifications only.\n" +
-			"A pane can track several PRs. Requires the daemon to be running.",
+		Long: "Track a PR (URL or owner/repo#N) in a pane: its events can prompt the pane's agent\n" +
+			"and its status shows as the pane title. A pane can track several PRs.\n" +
+			"Requires the daemon to be running. To track a PR in a new tab, use discover.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
@@ -42,65 +41,31 @@ func trackCmd(e *env) *cobra.Command {
 				return err
 			}
 			var session string
-			if !noPane && pane == "" {
+			if pane == "" {
 				pane = os.Getenv("HERDR_PANE_ID")
 				if pane == "" {
-					return errors.New("not inside a herdr pane: pass --pane ID or --no-pane")
+					return errors.New("not inside a herdr pane: pass --pane ID")
 				}
-				if s := os.Getenv("HERDR_SESSION"); s != "default" {
+				if s := os.Getenv("HERDR_SESSION"); s != config.DefaultSession {
 					session = s
 				}
 			}
 			if err := e.requireDaemon(ctx); err != nil {
 				return err
 			}
-			cfg, err := config.Load(ctx)
+			tr, err := e.newTracking(ctx, stderrLogger(cmd))
 			if err != nil {
 				return err
 			}
-			var snap *github.Snapshot
-			if gh, err := github.New(cfg.Token, cfg.GitHubAPI); err != nil {
-				return err
-			} else if snap, err = gh.FetchPR(ctx, key); err != nil {
-				return err
-			} else if snap == nil {
-				return fmt.Errorf("%s not found (or no access with your GitHub token)", key)
-			} else if snap.State != "OPEN" {
-				return fmt.Errorf("%s is %s; only open PRs can be tracked", key, strings.ToLower(snap.State))
-			}
-			err = e.store.Update(func(st *state.State) error {
-				entry, ok := st.PRs[key]
-				if !ok {
-					entry = &state.Entry{Snapshot: snap} // baseline: first events come from the next change
-					st.PRs[key] = entry
-				}
-				entry.Source = state.SourceManual
-				entry.PaneID = pane
-				entry.Session = session
-				entry.Placed = true // tracked by hand: never open a tab for it
-				entry.PaneTitle = ""
-				if pane != "" {
-					entry.PaneTitle = diff.StatusLine(*snap)
-				}
-				return nil
-			})
+			loc, err := tr.Track(ctx, key, tracking.Target{PaneID: pane, Session: session})
 			if err != nil {
 				return err
 			}
-			if pane != "" {
-				if err := e.herdr.In(session).SetPaneTitle(ctx, pane, diff.StatusLine(*snap)); err != nil {
-					fmt.Fprintln(cmd.ErrOrStderr(), "warning: could not set the pane title:", err)
-				}
-				fmt.Fprintf(e.stdout, "tracking %s in pane %s (%s)\n", key, pane, diff.StatusLine(*snap))
-			} else {
-				fmt.Fprintf(e.stdout, "tracking %s, notifications only (%s)\n", key, diff.StatusLine(*snap))
-			}
+			fmt.Fprintf(e.stdout, "tracking %s in pane %s\n", key, loc)
 			return nil
 		},
 	}
 	c.Flags().StringVar(&pane, "pane", "", "pane id (default: $HERDR_PANE_ID)")
-	c.Flags().BoolVar(&noPane, "no-pane", false, "track without a pane (notifications only)")
-	c.MarkFlagsMutuallyExclusive("pane", "no-pane")
 	return c
 }
 
@@ -108,23 +73,23 @@ func untrackCmd(e *env) *cobra.Command {
 	var pane string
 	c := &cobra.Command{
 		Use:   "untrack [pr]",
-		Short: "Stop tracking a PR, or every PR linked to a pane",
+		Short: "Stop tracking a PR, or every PR linked to a pane; the pane stays open",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var key string
+			sel := tracking.Selection{PaneID: pane}
 			if len(args) == 1 {
 				k, err := github.ParsePR(args[0])
 				if err != nil {
 					return err
 				}
-				key = k
-			} else if pane == "" {
-				pane = os.Getenv("HERDR_PANE_ID")
-				if pane == "" {
+				sel = tracking.Selection{Key: k}
+			} else if sel.PaneID == "" {
+				sel.PaneID = os.Getenv("HERDR_PANE_ID")
+				if sel.PaneID == "" {
 					return errors.New("give a PR, or --pane ID (or run it inside a herdr pane)")
 				}
 			}
-			removed, err := untrack(e, key, pane)
+			removed, err := e.untracker(stderrLogger(cmd)).Untrack(cmd.Context(), sel)
 			if err != nil {
 				return err
 			}
@@ -139,21 +104,6 @@ func untrackCmd(e *env) *cobra.Command {
 	}
 	c.Flags().StringVar(&pane, "pane", "", "untrack every PR linked to this pane")
 	return c
-}
-
-func untrack(e *env, key, pane string) ([]string, error) {
-	var removed []string
-	err := e.store.Update(func(st *state.State) error {
-		for k, entry := range st.PRs {
-			if (key != "" && k == key) || (key == "" && entry.PaneID == pane) {
-				delete(st.PRs, k)
-				removed = append(removed, k)
-			}
-		}
-		return nil
-	})
-	sort.Strings(removed)
-	return removed, err
 }
 
 func listCmd(e *env) *cobra.Command {
@@ -430,7 +380,7 @@ func actionCmd(e *env) *cobra.Command {
 			if pane == "" {
 				return errors.New("HERDR_PANE_ID not set (run from a herdr action)")
 			}
-			removed, err := untrack(e, "", pane)
+			removed, err := e.untracker(stderrLogger(cmd)).Untrack(cmd.Context(), tracking.Selection{PaneID: pane})
 			if err != nil {
 				return err
 			}

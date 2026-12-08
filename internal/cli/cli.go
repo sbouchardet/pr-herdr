@@ -19,6 +19,7 @@ import (
 	"github.com/sbouchardet/pr-herdr/internal/poller"
 	"github.com/sbouchardet/pr-herdr/internal/rules"
 	"github.com/sbouchardet/pr-herdr/internal/state"
+	"github.com/sbouchardet/pr-herdr/internal/tracking"
 )
 
 // Version is set at build time with -ldflags "-X github.com/sbouchardet/pr-herdr/internal/cli.Version=…".
@@ -121,6 +122,25 @@ func (e *env) newPoller(ctx context.Context, log *slog.Logger) (*poller.Poller, 
 	}, nil
 }
 
+// newTracking wires the tracking core from the current config.
+func (e *env) newTracking(ctx context.Context, log *slog.Logger) (*tracking.Tracking, error) {
+	cfg, err := config.Load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	gh, err := github.New(cfg.Token, cfg.GitHubAPI)
+	if err != nil {
+		return nil, err
+	}
+	return &tracking.Tracking{Cfg: cfg, GH: gh, Store: e.store, Panes: herdr.Panes{Client: e.herdr}, Log: log}, nil
+}
+
+// untracker wires a Tracker for Untrack only, which needs neither the config
+// nor GitHub, so untrack works without a token.
+func (e *env) untracker(log *slog.Logger) tracking.Tracker {
+	return &tracking.Tracking{Store: e.store, Panes: herdr.Panes{Client: e.herdr}, Log: log}
+}
+
 func (e *env) requireDaemon(ctx context.Context) error {
 	if _, err := (daemon.Client{Paths: e.paths}).Status(ctx); err != nil {
 		if errors.Is(err, daemon.ErrNotRunning) {
@@ -132,3 +152,7 @@ func (e *env) requireDaemon(ctx context.Context) error {
 }
 
 func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func stderrLogger(cmd *cobra.Command) *slog.Logger {
+	return slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: slog.LevelWarn}))
+}

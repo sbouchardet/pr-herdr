@@ -168,3 +168,12 @@ func TestDiscoverScreenShowsSetupErrors(t *testing.T) {
 		t.Fatal("Track should fail too")
 	}
 }
+
+func TestCallerSessionIsAbsolute(t *testing.T) {
+	for env, want := range map[string]string{"": "default", "default": "default", "work": "work"} {
+		t.Setenv("HERDR_SESSION", env)
+		if got := callerSession(); got != want {
+			t.Errorf("HERDR_SESSION=%q: got %q, want %q", env, got, want)
+		}
+	}
+}

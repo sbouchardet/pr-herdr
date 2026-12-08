@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,14 +42,10 @@ func trackCmd(e *env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var session string
 			if pane == "" {
 				pane = os.Getenv("HERDR_PANE_ID")
 				if pane == "" {
 					return errors.New("not inside a herdr pane: pass --pane ID")
-				}
-				if s := os.Getenv("HERDR_SESSION"); s != config.DefaultSession {
-					session = s
 				}
 			}
 			if err := e.requireDaemon(ctx); err != nil {
@@ -58,7 +55,7 @@ func trackCmd(e *env) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			loc, err := tr.Track(ctx, key, tracking.Target{PaneID: pane, Session: session})
+			loc, err := tr.Track(ctx, key, tracking.Target{PaneID: pane, Session: callerSession()})
 			if err != nil {
 				return err
 			}
@@ -77,7 +74,7 @@ func untrackCmd(e *env) *cobra.Command {
 		Short: "Stop tracking a PR, or every PR linked to a pane; the pane stays open",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			sel := tracking.Selection{PaneID: pane, Session: os.Getenv("HERDR_SESSION")}
+			sel := tracking.Selection{PaneID: pane, Session: callerSession()}
 			if len(args) == 1 {
 				k, err := github.ParsePR(args[0])
 				if err != nil {
@@ -397,7 +394,7 @@ func actionCmd(e *env) *cobra.Command {
 			if pane == "" {
 				return errors.New("HERDR_PANE_ID not set (run from a herdr action)")
 			}
-			sel := tracking.Selection{PaneID: pane, Session: os.Getenv("HERDR_SESSION")}
+			sel := tracking.Selection{PaneID: pane, Session: callerSession()}
 			removed, err := e.untracker(stderrLogger(cmd)).Untrack(cmd.Context(), sel)
 			if err != nil {
 				return err
@@ -417,4 +414,8 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+func callerSession() string {
+	return cmp.Or(os.Getenv("HERDR_SESSION"), config.DefaultSession)
 }

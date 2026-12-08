@@ -43,8 +43,11 @@ so a dry run prints exactly what the daemon would do.
 - Through the herdr CLI (`HERDR_BIN_PATH`, else PATH), as herdr's plugin docs
   recommend. The one exception is `Ping`, which dials the API socket directly.
 - `Client.In(session)` targets another herdr session by setting
-  `HERDR_SOCKET_PATH` for the CLI; `""` is the daemon's own session. Pane ids are
-  per session, so state entries and actions carry their session. Panes of a
+  `HERDR_SOCKET_PATH` for the CLI; `""` and the client's own session (the one
+  `HERDR_SESSION` names, `default` when unset) keep the client, so an isolating
+  `HERDR_SOCKET_PATH` still applies. Pane ids are per session, so state entries and
+  actions carry their session: `track` and `untrack` always write the caller's
+  session by name; `""` survives only in a 0.1 state, read as the daemon's own. Panes of a
   session that's down are never unlinked: they may come back with it.
 - `herdrtest.Fake` is the shared test double.
 - `herdr.Panes` adapts a `Client` to the tracking core's `Panes` port (the

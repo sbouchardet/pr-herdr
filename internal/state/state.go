@@ -28,7 +28,7 @@ type Entry struct {
 	Source    string           `json:"source"`
 	Snapshot  *github.Snapshot `json:"snapshot"`
 	PaneTitle string           `json:"pane_title,omitempty"` // last title pushed to the pane
-	Session   string           `json:"session,omitempty"`    // herdr session of the pane; "" = the daemon's
+	Session   string           `json:"session,omitempty"`    // herdr session of the pane; "" (written by 0.1) = the daemon's
 	Workspace string           `json:"workspace,omitempty"`  // label of the pane's workspace; "" = unknown
 }
 

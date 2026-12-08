@@ -104,8 +104,8 @@ func (s *StringList) UnmarshalTOML(v any) error {
 // their panes go and which extra rules apply to them.
 type Repo struct {
 	Repo      string `toml:"repo"`      // "owner/repo" or a glob such as "owner/*"
-	Session   string `toml:"session"`   // herdr session; "" = DefaultSession (see DestinationFor)
-	Workspace string `toml:"workspace"` // workspace label; "" = no automatic pane
+	Session   string `toml:"session"`   // herdr session; "" = [defaults], then DefaultSession
+	Workspace string `toml:"workspace"` // workspace label; "" = [defaults] (see DestinationFor)
 	Cwd       string `toml:"cwd"`       // directory the PR's tab opens in
 	Agent     string `toml:"agent"`     // agent kind started in the PR's pane (herdr agent start --kind)
 	// StartPrompt is sent to the agent once, when tracking the PR opens its tab.

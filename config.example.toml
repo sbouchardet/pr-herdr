@@ -7,8 +7,9 @@
 interval_seconds = 120   # minimum 30
 
 [discover]
-# GitHub searches that find your PRs. With [[repos]] configured, only PRs
-# of the listed repos are kept.
+# GitHub searches whose PRs `pr-herdr discover` lists, from any repo: narrow
+# them in the query (repo:acme/app, org:acme). The daemon doesn't run them:
+# only the PRs you pick in discover (or `pr-herdr track`) are tracked.
 queries = [
   "is:pr is:open author:@me",
   "is:pr is:open review-requested:@me",
@@ -21,20 +22,15 @@ notifiers = ["herdr"]
 
 # Rules: every rule whose `on` matches an event fires. `on` accepts exact kinds,
 # "prefix.*" or "*". Run `pr-herdr events` for the list of kinds.
-# pr.discovered is matched only by name: "*" and "pr.*" skip it.
 # Actions:
 #   notify  send through the notifiers (works for any PR); a rule may set its
 #           own `notifiers = [...]` to override [notify]
 #   prompt  `herdr agent prompt`: the template is sent to the agent in the PR's pane
 #   run     `herdr pane run` the template as a shell command in the PR's pane
 #           (template required)
-# prompt/run are skipped for PRs without a pane. only_linked = true skips them
-# for notify too.
+# Every tracked PR has a pane, so prompt and run always have one to act on.
 # Template placeholders: {kind} {summary} {actor} {detail} {key} {repo} {number}
 # {title} {url} {pane}
-# pr.discovered fires once when a search brings in a PR not tracked yet ({actor}:
-# its author, {detail}: the search), after its tab and agent are up. Not on the
-# daemon's first cycle, nor for `pr-herdr track`.
 # Global [[rules]] apply to every PR. A repo's [[repos.rules]] are added
 # to them for that repo's PRs. Without any rule at all, built-in defaults
 # apply (notify all; prompt on review.changes_requested and ci.failed).
@@ -43,20 +39,30 @@ notifiers = ["herdr"]
 on = ["*"]
 action = "notify"
 
-# Repos: which repos are followed, and where their PRs' panes go.
-#   repo       "owner/repo" or a glob such as "owner/*" (required); the first
-#              matching entry wins
-#   session    herdr session (`herdr session list`); omit it for herdr's
-#              "default" session (`pr-herdr doctor` says so)
-#   workspace  workspace label (created if missing). When set, every new PR of
-#              the repo gets its own tab there, linked to it. Omit it to
-#              only get notifications and the repo's rules.
-#   cwd        directory the PR's tab opens in (e.g. your clone of the repo)
-#   agent      agent started in the tab (`herdr agent start --kind`: claude,
-#              codex, opencode, gemini, …); needs workspace
-# A tab is opened once per PR: if you close it, it isn't reopened. A PR whose
-# session isn't running waits (notify-only) until it is. Merged or closed PRs
-# keep their tab.
+# Defaults: where a PR you pick in `pr-herdr discover` opens.
+#   session       herdr session (`herdr session list`); omit it for herdr's
+#                 "default" session
+#   workspace     workspace label (created if missing): the PR gets its own
+#                 tab there. Without one here or in its [[repos]] entry, a PR
+#                 can't be tracked from discover.
+#   cwd           directory the PR's tab opens in
+#   agent         agent started in the tab (`herdr agent start --kind`: claude,
+#                 codex, opencode, gemini, …); needs workspace
+#   start_prompt  sent to the agent once, when discover opens the tab (template
+#                 placeholders, {actor} = the PR's author); needs agent. Omit
+#                 it to start the agent idle. `pr-herdr track` never sends it.
+# Closing a tracked PR's pane untracks it; `pr-herdr untrack` keeps the pane.
+
+[defaults]
+workspace = "PRs"
+agent = "claude"
+
+# Repos: per-repo overrides of [defaults] and extra rules.
+#   repo   "owner/repo" or a glob such as "owner/*" (required); the first
+#          matching entry wins
+#   session, workspace, cwd, agent, start_prompt: as in [defaults]; each one
+#          set here overrides [defaults] for the repo's PRs
+#   rules  [[repos.rules]], added to the global rules for the repo's PRs
 
 [[repos]]
 repo = "acme/app"
@@ -64,6 +70,7 @@ session = "work"
 workspace = "app PRs"
 cwd = "~/code/app"
 agent = "claude"
+start_prompt = "{actor} opened PR {repo}#{number} ({url}). Read it and review it."
 
   [[repos.rules]]
   on = ["review.changes_requested", "review.commented"]
@@ -80,11 +87,8 @@ agent = "claude"
   action = "prompt"
   template = "There is a new comment on PR {repo}#{number} ({url}). Read it and answer or act on it."
 
-  [[repos.rules]]
-  on = ["pr.discovered"]
-  action = "prompt"
-  template = "{actor} opened PR {repo}#{number} ({url}), found by the search \"{detail}\". Read it and review it."
 
-# Notifications only for every repo of an organization.
+# Every other repo of the organization opens in its own workspace.
 [[repos]]
 repo = "acme/*"
+workspace = "acme PRs"

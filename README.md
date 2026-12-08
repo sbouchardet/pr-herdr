@@ -18,15 +18,17 @@ GitHub. Faster iterations, without watching the PR page.
 
 - A background daemon (started by herdr's `[[startup]]` hook) polls GitHub
   periodically.
-- PRs get onto the list in two ways:
-  - **Discovered**: GitHub searches (by default, open PRs you authored and PRs
-    awaiting your review). With `[[repos]]` configured, only PRs of the
-    listed repos are kept, and a repo with a workspace gets a herdr tab per
-    PR, optionally with an agent started in it.
-  - **Tracked by hand**: `pr-herdr track <url>` inside a herdr pane links the
+- You choose which PRs are tracked, and every tracked PR has a herdr pane:
+  - **Discover**: `pr-herdr discover` opens a herdr popup with the PRs your
+    GitHub searches find (by default, open PRs you authored and PRs awaiting
+    your review). Check the ones to track: each gets a new tab, set by
+    `[defaults]` and `[[repos]]`, optionally with an agent started in it and a
+    `start_prompt` sent to it.
+  - **Track by hand**: `pr-herdr track <url>` inside a herdr pane links the
     PR to that pane.
-- A PR linked to a pane shows its status as the pane title, and its events can
-  send a prompt to the pane's agent.
+- A tracked PR shows its status as its pane's title, and its events can send a
+  prompt to the pane's agent. Untracking a PR leaves its pane open, titled
+  `⊘ untracked`.
 - Rules in `config.toml` decide what to do for each event: notify, prompt the
   agent, or run a command in the pane.
 
@@ -84,8 +86,8 @@ herdr plugin install sbouchardet/pr-herdr
 
 The plugin runs the CLI installed above (found in `PATH` or `~/.local/bin`);
 it doesn't build anything. On every herdr start it starts the pr-herdr daemon,
-and it adds two actions: "PR Herdr: poll now" and "PR Herdr: stop tracking PRs
-in this pane". To start the daemon right away, without restarting herdr, run
+and it adds three actions: "PR Herdr: discover PRs", "PR Herdr: poll now" and
+"PR Herdr: stop tracking PRs in this pane". To start the daemon right away, without restarting herdr, run
 `pr-herdr daemon start`. Then configure it (see
 [Configuration](#configuration)) and check everything with `pr-herdr doctor`.
 
@@ -97,10 +99,10 @@ herdr starts the daemon (to start it by hand: `pr-herdr daemon start`).
 
 | Command | What it does | Without the daemon |
 |---|---|---|
+| `pr-herdr discover` | Opens the discover popup in herdr: the PRs the `[discover]` searches find, the tracked ones checked with their pane. Tracks the PRs you check, each in a new tab. `--ui` draws it in the current terminal. | works |
 | `pr-herdr track <pr>` | Tracks an open PR (`https://github.com/acme/app/pull/7` or `acme/app#7`) and links it to the current pane. A pane can track several PRs. Refuses merged or closed PRs. | fails |
 | `pr-herdr track <pr> --pane w1:p2` | Same, linked to another pane. | fails |
-| `pr-herdr track <pr> --no-pane` | Same, with notifications only. | fails |
-| `pr-herdr untrack <pr>` | Stops tracking a PR. | works |
+| `pr-herdr untrack <pr>` | Stops tracking a PR. Its pane stays open, titled `⊘ untracked`. | works |
 | `pr-herdr untrack --pane w1:p2` | Stops tracking every PR of a pane (default: the current one). | works |
 | `pr-herdr list [--json]` | Every tracked PR, its pane and status. | works |
 | `pr-herdr poll` | Asks the daemon for a cycle now and prints its events and actions. | only warns |
@@ -109,7 +111,7 @@ herdr starts the daemon (to start it by hand: `pr-herdr daemon start`).
 | `pr-herdr daemon stop` | Stops the daemon. | — |
 | `pr-herdr daemon status` | Whether the daemon runs (exit code 1 if not), its last cycle and log. | — |
 | `pr-herdr events` | The event kinds rules can match. | works |
-| `pr-herdr doctor` | Checks config, GitHub auth, herdr, repos and the daemon. | works |
+| `pr-herdr doctor` | Checks config, GitHub auth, herdr, `[defaults]`, repos and the daemon. | works |
 | `pr-herdr version` | Prints the version. | works |
 
 The daemon exits by itself when herdr stops.
@@ -125,8 +127,14 @@ daemon re-reads it every cycle, so edits apply without a restart. Run
 [poll]
 interval_seconds = 120            # minimum 30
 
-[discover]
+[discover]                        # the searches `pr-herdr discover` lists
 queries = ["is:pr is:open author:@me", "is:pr is:open review-requested:@me"]
+
+[defaults]                        # where a PR picked in discover opens
+session   = "default"             # herdr session
+workspace = "PRs"                 # one tab per PR here
+agent     = "claude"              # agent started in the tab
+start_prompt = "Read PR {repo}#{number} ({url})."  # sent to it once; omit to start it idle
 
 [notify]
 notifiers = ["herdr"]             # where "notify" actions go
@@ -135,12 +143,12 @@ notifiers = ["herdr"]             # where "notify" actions go
 on = ["*"]                        # event kinds: `pr-herdr events`
 action = "notify"                 # notify | prompt | run
 
-[[repos]]                         # which repos are followed, and where
+[[repos]]                         # overrides [defaults] for a repo, adds rules
 repo      = "acme/app"            # or a glob: "acme/*"
-session   = "work"                # herdr session; omit for "default"
-workspace = "app PRs"             # one tab per PR here; omit for no tabs
+session   = "work"
+workspace = "app PRs"
 cwd       = "~/code/app"          # directory the PR's tab opens in
-agent     = "claude"              # agent started in the tab
+start_prompt = "{actor} opened {repo}#{number} ({url}). Review it."
 
   [[repos.rules]]                 # added to the global rules for this repo
   on = ["review.changes_requested", "review.commented"]
@@ -148,23 +156,23 @@ agent     = "claude"              # agent started in the tab
   template = "{actor} reviewed {repo}#{number} ({url}). Address the comments."
 ```
 
-- **Repos** choose which PRs are followed. Without any `[[repos]]`, every PR
-  the searches find is followed, with notifications only.
+- **Discover** lists every PR the searches return, from any repo: narrow it in
+  the query (`repo:acme/app`, `org:acme`). The daemon doesn't run the
+  searches, so nothing is tracked unless you pick it.
+- **Defaults and repos** say where a PR picked in discover opens. The first
+  `[[repos]]` entry matching the PR overrides each field of `[defaults]` it
+  sets. Without a `workspace` in either, discover can't track the PR.
+  `agent` needs a `workspace`, and `start_prompt` needs an `agent`.
+- **`start_prompt`** is sent once, when discover opens the PR's tab, so a PR
+  you pick when it's already waiting for review gets its first prompt.
+  `pr-herdr track` into an existing pane never sends it. Placeholders: those
+  of templates, with `{actor}` the PR's author.
 - **Rules** map event kinds to actions. A `prompt` rule's `template` is the
   text sent to the PR's agent. Placeholders: `{kind}` `{summary}` `{actor}`
   `{detail}` `{key}` `{repo}` `{number}` `{title}` `{url}` `{pane}`.
-- **`pr.discovered`** is matched only by name: `"*"` and `"pr.*"` skip it, so
-  a broad rule never fires for every PR a search finds. It fires once when a `[discover]` search brings in an open
-  PR that isn't tracked yet (not for `track`). `{actor}` is the PR's author and
-  `{detail}` the search that found it. For a repo with a `workspace`, it fires
-  after the PR's tab opens and its agent starts, so a `prompt` rule can act
-  on the new PR, such as reviewing it. The daemon's first cycle only records
-  what the searches find, so starting pr-herdr doesn't fire it for every open
-  PR. Adding a search or a repo later fires it for the PRs they bring in. A PR
-  without a tab that leaves the results and comes back fires it again.
-- A tab is opened once per PR. If you close it, it isn't reopened. A PR whose
-  session isn't running waits, with notifications only, until it is. Merged
-  and closed PRs keep their tab.
+- Closing a tracked PR's pane untracks it. A pane in a herdr session that
+  isn't running is kept: it may come back with the session. Merged and closed
+  PRs are untracked after their event, and keep their pane.
 - pr-herdr doesn't create worktrees or check out branches. Say in your prompts
   how the agent should get the PR's code.
 

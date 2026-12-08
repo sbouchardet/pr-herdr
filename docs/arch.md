@@ -166,6 +166,24 @@ in the pane, starts the agent unless one runs there, and sends `start_prompt`.
 A failure goes to `track.log` and a herdr notification. `track --pane` with
 another pane, and discover's new tabs, do the agent step in-process.
 
+The user chose to keep this in the commands, as discover does, over
+delegating it to the daemon. The trade-off, to revisit if more operations
+need to wait on herdr or the detached processes multiply:
+
+- **In the commands (chosen).** Each command does its own herdr work and
+  reports it where the user is: discover marks each PR ✓ or warns, `track`
+  prints the error. The daemon stays "poll and react", with no new
+  `daemon.sock` request. The cost: the own-pane case needs a detached process
+  whose outcome only reaches the user through `track.log` and a notification,
+  and commands write to herdr at the same time as the daemon's cycles.
+- **Delegated to the daemon.** One long-lived process would own every herdr
+  write: it could wait for a pane across cycles, order agent steps against its
+  own title writes, and log everything to `daemon.log`, with no re-exec. The
+  cost: a new `daemon.sock` request and the daemon waiting on panes inside
+  `Serve`; commands become clients whose result arrives later (discover could
+  no longer show the agent step per PR); a daemon restart drops pending work;
+  and the daemon must reach every pane's session.
+
 ### Plugin manifest
 
 `herdr-plugin.toml` declares the `discover` pane as a `popup` (herdr draws no

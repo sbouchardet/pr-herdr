@@ -4,6 +4,7 @@
 package tracking
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -64,8 +65,9 @@ type Target struct {
 
 // Selection picks what Untrack removes.
 type Selection struct {
-	Key    string // set: that PR
-	PaneID string // Key unset: every PR linked to this pane
+	Key     string // set: that PR
+	PaneID  string // Key unset: every PR linked to this pane
+	Session string // session of PaneID; "" and "default" are the same one
 }
 
 // Tracker starts and stops tracking PRs.
@@ -178,7 +180,8 @@ func (t *Tracking) Untrack(ctx context.Context, sel Selection) ([]string, error)
 	removed := map[string]*state.Entry{}
 	err := t.Store.Update(func(st *state.State) error {
 		for k, e := range st.PRs {
-			if (sel.Key != "" && k == sel.Key) || (sel.Key == "" && e.PaneID == sel.PaneID) {
+			inPane := e.PaneID == sel.PaneID && sameSession(e.Session, sel.Session)
+			if (sel.Key != "" && k == sel.Key) || (sel.Key == "" && inPane) {
 				removed[k] = e
 				delete(st.PRs, k)
 			}
@@ -197,6 +200,10 @@ func (t *Tracking) Untrack(ctx context.Context, sel Selection) ([]string, error)
 	}
 	sort.Strings(keys)
 	return keys, nil
+}
+
+func sameSession(a, b string) bool {
+	return cmp.Or(a, config.DefaultSession) == cmp.Or(b, config.DefaultSession)
 }
 
 func (t *Tracking) setTitle(ctx context.Context, key, session, pane, title string) {

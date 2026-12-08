@@ -213,3 +213,19 @@ func TestAgentName(t *testing.T) {
 		}
 	}
 }
+
+func TestUntrackByPaneKeepsOtherSessions(t *testing.T) {
+	tr, store, _ := newTracking(t, appConfig)
+	store.st.PRs["a/a#1"] = &state.Entry{PaneID: "w1:p1", Session: "default"}
+	store.st.PRs["b/b#2"] = &state.Entry{PaneID: "w1:p1"}
+	store.st.PRs["c/c#3"] = &state.Entry{PaneID: "w1:p1", Session: "work"}
+
+	removed, err := tr.Untrack(context.Background(), Selection{PaneID: "w1:p1"})
+	if err != nil || !slices.Equal(removed, []string{"a/a#1", "b/b#2"}) {
+		t.Fatalf("removed %v, %v", removed, err)
+	}
+	removed, err = tr.Untrack(context.Background(), Selection{PaneID: "w1:p1", Session: "work"})
+	if err != nil || !slices.Equal(removed, []string{"c/c#3"}) {
+		t.Fatalf("removed %v, %v", removed, err)
+	}
+}

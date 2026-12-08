@@ -77,7 +77,7 @@ func untrackCmd(e *env) *cobra.Command {
 		Short: "Stop tracking a PR, or every PR linked to a pane; the pane stays open",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			sel := tracking.Selection{PaneID: pane}
+			sel := tracking.Selection{PaneID: pane, Session: os.Getenv("HERDR_SESSION")}
 			if len(args) == 1 {
 				k, err := github.ParsePR(args[0])
 				if err != nil {
@@ -400,7 +400,8 @@ func actionCmd(e *env) *cobra.Command {
 			if pane == "" {
 				return errors.New("HERDR_PANE_ID not set (run from a herdr action)")
 			}
-			removed, err := e.untracker(stderrLogger(cmd)).Untrack(cmd.Context(), tracking.Selection{PaneID: pane})
+			sel := tracking.Selection{PaneID: pane, Session: os.Getenv("HERDR_SESSION")}
+			removed, err := e.untracker(stderrLogger(cmd)).Untrack(cmd.Context(), sel)
 			if err != nil {
 				return err
 			}

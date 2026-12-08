@@ -56,11 +56,10 @@ var DefaultRules = []Rule{
 
 // Rule maps event kinds to an action.
 type Rule struct {
-	On         StringList `toml:"on"`
-	Action     string     `toml:"action"`
-	Template   string     `toml:"template"`
-	OnlyLinked bool       `toml:"only_linked"` // skip PRs without a pane
-	Notifiers  []string   `toml:"notifiers"`   // overrides [notify] notifiers for this rule
+	On        StringList `toml:"on"`
+	Action    string     `toml:"action"`
+	Template  string     `toml:"template"`
+	Notifiers []string   `toml:"notifiers"` // overrides [notify] notifiers for this rule
 }
 
 // Matches reports whether the rule applies to an event kind ("*", exact, or "prefix.*").

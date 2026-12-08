@@ -33,7 +33,6 @@ func cfg(t *testing.T, data string) *config.Config {
 const ruleSet = `
 [[rules]]
 on = "*"
-only_linked = true
 
 [[rules]]
 on = "review.*"
@@ -68,13 +67,6 @@ func TestPlanLinked(t *testing.T) {
 	}
 	if !slices.Equal(as[0].Notifiers, []string{"herdr"}) || !slices.Equal(as[2].Notifiers, []string{"custom"}) {
 		t.Errorf("notifiers: %v / %v", as[0].Notifiers, as[2].Notifiers)
-	}
-}
-
-func TestPlanUnlinkedSkipsPaneActions(t *testing.T) {
-	as := Plan(cfg(t, ruleSet), ev, snap, "", "")
-	if !slices.Equal(kinds(as), []string{"notify"}) || as[0].Notifiers[0] != "custom" {
-		t.Fatalf("got %+v", as)
 	}
 }
 

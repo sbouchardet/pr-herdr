@@ -46,16 +46,12 @@ func (a Action) where() string {
 }
 
 // Plan returns the actions every matching rule (global, plus the PR's repo
-// rules) triggers for an event. prompt/run need a pane, so they're skipped for
-// unlinked PRs; only_linked skips notify too.
+// rules) triggers for an event.
 func Plan(cfg *config.Config, ev diff.Event, snap github.Snapshot, paneID, session string) []Action {
 	vars := diff.Vars(ev, snap, paneID)
 	var out []Action
 	for _, r := range cfg.RulesFor(snap.Repo) {
 		if !r.Matches(ev.Kind) {
-			continue
-		}
-		if paneID == "" && (r.OnlyLinked || r.Action != config.ActionNotify) {
 			continue
 		}
 		a := Action{Kind: r.Action, Event: ev, PaneID: paneID, Session: session, Text: diff.Render(r.Template, ev.Summary, vars)}

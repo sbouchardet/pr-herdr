@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/sbouchardet/pr-herdr/internal/config"
-	"github.com/sbouchardet/pr-herdr/internal/diff"
 	"github.com/sbouchardet/pr-herdr/internal/github"
 )
 
@@ -17,7 +16,7 @@ type Suggestion struct {
 	Query       string // the first query that found it, in config order
 	Snapshot    github.Snapshot
 	Tracked     *Location          // nil = not tracked
-	Destination config.Destination // where Track would open it; StartPrompt is rendered for this PR
+	Destination config.Destination // where Track would open it; StartPrompt is rendered for this PR, {pane} as "<new pane>"
 }
 
 // Discoverer lists the PRs worth tracking.
@@ -26,6 +25,8 @@ type Discoverer interface {
 }
 
 const maxConcurrentFetches = 8
+
+const newPanePlaceholder = "<new pane>"
 
 // Discovery implements Discoverer.
 type Discovery struct {
@@ -76,7 +77,7 @@ func (d *Discovery) Suggest(ctx context.Context) ([]Suggestion, error) {
 			continue
 		}
 		s := Suggestion{Key: k, Query: query[k], Snapshot: *snap, Destination: d.Cfg.DestinationFor(snap.Repo)}
-		s.Destination.StartPrompt = diff.Render(s.Destination.StartPrompt, "", diff.Vars(diff.Event{Key: k, Actor: snap.Author}, *snap, ""))
+		s.Destination.StartPrompt = startPrompt(s.Destination.StartPrompt, *snap, newPanePlaceholder)
 		if e, ok := st.PRs[k]; ok && e.PaneID != "" {
 			s.Tracked = &Location{Session: e.Session, Workspace: e.Workspace, PaneID: e.PaneID}
 		}

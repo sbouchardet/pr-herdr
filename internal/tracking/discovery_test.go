@@ -147,3 +147,15 @@ func TestSuggestSummarizesFetchFailures(t *testing.T) {
 		t.Fatalf("got %v", keysOf(got))
 	}
 }
+
+func TestSuggestPreviewNamesTheNewPane(t *testing.T) {
+	d, _, _ := newDiscovery(t, map[string][]string{"author:@me": {"acme/app#7"}}, openPR("acme/app", 7))
+	d.Cfg = mustConfig(t, "[discover]\nqueries = [\"author:@me\"]\n[defaults]\nworkspace = \"PRs\"\nagent = \"claude\"\nstart_prompt = \"You are in {pane}: review {repo}#{number}\"\n")
+	got, err := d.Suggest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := got[0].Destination.StartPrompt; p != "You are in <new pane>: review acme/app#7" {
+		t.Fatalf("preview %q", p)
+	}
+}

@@ -206,8 +206,7 @@ func (t *Tracking) openTab(ctx context.Context, key string, snap github.Snapshot
 	if d.StartPrompt == "" {
 		return res, nil
 	}
-	prompt := diff.Render(d.StartPrompt, "", diff.Vars(diff.Event{Key: key, Actor: snap.Author}, snap, pane))
-	if err := t.Panes.PromptAgent(ctx, d.Session, pane, prompt); err != nil {
+	if err := t.Panes.PromptAgent(ctx, d.Session, pane, startPrompt(d.StartPrompt, snap, pane)); err != nil {
 		return res, fmt.Errorf("tracking %s in %s, but sending start_prompt failed: %w", key, res.Location, err)
 	}
 	res.PromptSent = true
@@ -243,6 +242,10 @@ func (t *Tracking) Untrack(ctx context.Context, sel Selection) ([]string, error)
 }
 
 func trackable(s github.Snapshot) bool { return s.State == "OPEN" }
+
+func startPrompt(template string, s github.Snapshot, pane string) string {
+	return diff.Render(template, "", diff.Vars(diff.Event{Key: s.Ref(), Actor: s.Author}, s, pane))
+}
 
 func sameSession(a, b string) bool {
 	return cmp.Or(a, config.DefaultSession) == cmp.Or(b, config.DefaultSession)

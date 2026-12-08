@@ -164,3 +164,15 @@ func (s session) StartAgent(_ context.Context, pane, name, kind string) error {
 	s.record(s.name, "agent", pane, name, kind)
 	return nil
 }
+
+// OpenPluginPane implements herdr.Client.
+func (f *Fake) OpenPluginPane(_ context.Context, plugin, entrypoint string) error {
+	f.record("", "pluginpane", plugin, entrypoint)
+	return nil
+}
+
+// OpenPluginPane implements herdr.Client.
+func (s session) OpenPluginPane(_ context.Context, plugin, entrypoint string) error {
+	s.record(s.name, "pluginpane", plugin, entrypoint)
+	return nil
+}

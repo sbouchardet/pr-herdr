@@ -33,6 +33,8 @@ type Client interface {
 	OpenTab(ctx context.Context, workspace, label, cwd string) (paneID string, err error)
 	// StartAgent starts an agent of the given kind in a pane at a shell prompt.
 	StartAgent(ctx context.Context, paneID, name, kind string) error
+	// OpenPluginPane opens a pane entrypoint of a plugin with the placement its manifest sets, focused.
+	OpenPluginPane(ctx context.Context, plugin, entrypoint string) error
 	// In returns a client for a named herdr session ("" = this client's own).
 	In(session string) Client
 }
@@ -153,6 +155,11 @@ func (c CLI) OpenTab(ctx context.Context, workspace, label, cwd string) (string,
 func (c CLI) StartAgent(ctx context.Context, paneID, name, kind string) error {
 	_, err := c.call(ctx, 2*time.Minute, "agent", "start", name, "--kind", kind, "--pane", paneID, "--timeout", "90000")
 	return err
+}
+
+// OpenPluginPane implements Client.
+func (c CLI) OpenPluginPane(ctx context.Context, plugin, entrypoint string) error {
+	return c.run(ctx, "plugin", "pane", "open", "--plugin", plugin, "--entrypoint", entrypoint, "--focus")
 }
 
 // PaneExists reports whether herdr knows the pane.

@@ -150,3 +150,15 @@ func TestSessionSocket(t *testing.T) {
 		t.Error(`In("") must keep the client's own socket`)
 	}
 }
+
+func TestOpenPluginPane(t *testing.T) {
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	bin, log := fakeHerdrBin(t, `[]`)
+	if err := (CLI{Bin: bin}).OpenPluginPane(context.Background(), "pr-herdr", "discover"); err != nil {
+		t.Fatal(err)
+	}
+	want := "|plugin pane open --plugin pr-herdr --entrypoint discover --focus"
+	if got := readCalls(t, log); len(got) != 1 || got[0] != want {
+		t.Fatalf("calls %q", got)
+	}
+}

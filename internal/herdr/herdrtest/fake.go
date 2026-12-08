@@ -161,7 +161,7 @@ func (f *Fake) DescribePane(_ context.Context, pane string) (herdr.PaneInfo, err
 
 // LabelPane implements herdr.Client.
 func (f *Fake) LabelPane(_ context.Context, pane, label string) error {
-	f.record("label", pane, label)
+	f.record("", "label", pane, label)
 	return nil
 }
 

@@ -122,11 +122,15 @@ func (t *Tracking) Track(ctx context.Context, key string, to Target) (Location, 
 
 func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, to Target) (Location, error) {
 	line := diff.StatusLine(snap)
+	var left *Location
 	err := t.Store.Update(func(st *state.State) error {
 		e, ok := st.PRs[key]
 		if !ok {
 			e = &state.Entry{Snapshot: &snap}
 			st.PRs[key] = e
+		}
+		if e.PaneID != "" && (e.PaneID != to.PaneID || !sameSession(e.Session, to.Session)) {
+			left = &Location{Session: e.Session, PaneID: e.PaneID}
 		}
 		e.Source, e.PaneID, e.Session, e.Workspace, e.PaneTitle = state.SourceManual, to.PaneID, to.Session, "", line
 		return nil
@@ -135,6 +139,9 @@ func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, t
 		return Location{}, err
 	}
 	t.setTitle(ctx, key, to.Session, to.PaneID, line)
+	if left != nil {
+		t.setTitle(ctx, key, left.Session, left.PaneID, UntrackedTitlePrefix+line)
+	}
 	return Location{Session: to.Session, PaneID: to.PaneID}, nil
 }
 

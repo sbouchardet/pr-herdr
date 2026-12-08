@@ -293,3 +293,32 @@ func TestTrackNamesTheTabWhenSavingFails(t *testing.T) {
 		t.Fatalf("calls:\n%s", strings.Join(panes.calls, "\n"))
 	}
 }
+
+func TestRelinkRetitlesTheOldPane(t *testing.T) {
+	pr := openPR("acme/app", 7)
+	tr, store, panes := newTracking(t, appConfig, pr)
+	store.st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p1", Session: "work", Snapshot: pr}
+	if _, err := tr.Track(context.Background(), "acme/app#7", Target{PaneID: "w3:p2", Session: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	line := diff.StatusLine(*pr)
+	want := []string{
+		"title | default | w3:p2 | " + line,
+		"title | work | w1:p1 | " + UntrackedTitlePrefix + line,
+	}
+	if !slices.Equal(panes.calls, want) {
+		t.Fatalf("calls:\n%s", strings.Join(panes.calls, "\n"))
+	}
+}
+
+func TestRelinkToTheSamePaneKeepsItsTitle(t *testing.T) {
+	pr := openPR("acme/app", 7)
+	tr, store, panes := newTracking(t, appConfig, pr)
+	store.st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p1", Session: "default", Snapshot: pr}
+	if _, err := tr.Track(context.Background(), "acme/app#7", Target{PaneID: "w1:p1", Session: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := panes.kinds(); !slices.Equal(got, []string{"title"}) {
+		t.Fatalf("calls %v", panes.calls)
+	}
+}

@@ -234,3 +234,33 @@ func TestPaneRelinkedDuringTheCheckStaysTracked(t *testing.T) {
 		t.Fatalf("entry %+v", e)
 	}
 }
+
+type cancellingHerdr struct {
+	*herdrtest.Fake
+	cancel context.CancelFunc
+}
+
+func (c cancellingHerdr) In(string) herdr.Client { return c }
+
+func (c cancellingHerdr) Ping(context.Context) error {
+	c.cancel()
+	return nil
+}
+
+func (c cancellingHerdr) PaneExists(ctx context.Context, _ string) bool { return ctx.Err() == nil }
+
+func TestStopDuringThePaneCheckKeepsLivePanes(t *testing.T) {
+	p, gh, h := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	p.Herdr = cancellingHerdr{h, cancel}
+	_ = p.Store.Update(func(st *state.State) error {
+		st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p1", Snapshot: snap(nil)}
+		return nil
+	})
+	gh.prs["acme/app#7"] = snap(nil)
+	_, _ = p.Cycle(ctx, false)
+	st, _ := p.Store.Read()
+	if _, ok := st.PRs["acme/app#7"]; !ok {
+		t.Fatal("a live pane was untracked because the daemon stopped mid-check")
+	}
+}

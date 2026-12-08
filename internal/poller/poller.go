@@ -177,6 +177,9 @@ func (p *Poller) untrackPaneless(ctx context.Context) error {
 	if len(gone) == 0 {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return p.Store.Update(func(st *state.State) error {
 		for k, g := range gone {
 			// a PR relinked since the check keeps its new pane

@@ -32,8 +32,10 @@ type Client interface {
 	// OpenTab opens a tab labelled label in the workspace labelled workspace
 	// (created if missing), with cwd as its directory, and returns its pane id.
 	OpenTab(ctx context.Context, workspace, label, cwd string) (paneID string, err error)
-	// PaneWorkspace returns the label of the workspace the pane is in.
-	PaneWorkspace(ctx context.Context, paneID string) (string, error)
+	// DescribePane returns the workspace label and the agent of a pane.
+	DescribePane(ctx context.Context, paneID string) (PaneInfo, error)
+	// LabelPane labels the pane's tab when the pane is the tab's only one, else the pane.
+	LabelPane(ctx context.Context, paneID, label string) error
 	// StartAgent starts an agent of the given kind in a pane at a shell prompt.
 	StartAgent(ctx context.Context, paneID, name, kind string) error
 	// OpenPluginPane opens a pane entrypoint of a plugin with the placement its manifest sets, focused.
@@ -147,30 +149,72 @@ func (c CLI) OpenTab(ctx context.Context, workspace, label, cwd string) (string,
 	return created.RootPane.ID, nil
 }
 
-// PaneWorkspace implements Client.
-func (c CLI) PaneWorkspace(ctx context.Context, paneID string) (string, error) {
+// PaneInfo is what DescribePane reads about a pane.
+type PaneInfo struct {
+	Workspace string // label of the pane's workspace
+	Agent     string // kind of the agent running in the pane; "" = none
+}
+
+type paneGet struct {
+	Pane struct {
+		WorkspaceID string `json:"workspace_id"`
+		TabID       string `json:"tab_id"`
+		Agent       string `json:"agent"`
+	} `json:"pane"`
+}
+
+func (c CLI) pane(ctx context.Context, paneID string) (paneGet, error) {
+	var info paneGet
 	res, err := c.call(ctx, 30*time.Second, "pane", "get", paneID)
 	if err != nil {
-		return "", err
+		return info, err
 	}
-	var info struct {
-		Pane struct {
-			WorkspaceID string `json:"workspace_id"`
-		} `json:"pane"`
+	if err := json.Unmarshal(res, &info); err != nil || info.Pane.WorkspaceID == "" || info.Pane.TabID == "" {
+		return info, fmt.Errorf("herdr pane get: unexpected answer %s", res)
 	}
-	if err := json.Unmarshal(res, &info); err != nil || info.Pane.WorkspaceID == "" {
-		return "", fmt.Errorf("herdr pane get: unexpected answer %s", res)
+	return info, nil
+}
+
+// DescribePane implements Client.
+func (c CLI) DescribePane(ctx context.Context, paneID string) (PaneInfo, error) {
+	info, err := c.pane(ctx, paneID)
+	if err != nil {
+		return PaneInfo{}, err
 	}
 	workspaces, err := c.workspaces(ctx)
 	if err != nil {
-		return "", err
+		return PaneInfo{}, err
 	}
 	for _, w := range workspaces {
 		if w.ID == info.Pane.WorkspaceID {
-			return w.Label, nil
+			return PaneInfo{Workspace: w.Label, Agent: info.Pane.Agent}, nil
 		}
 	}
-	return "", fmt.Errorf("herdr: pane %s is in workspace %s, which workspace list doesn't show", paneID, info.Pane.WorkspaceID)
+	return PaneInfo{}, fmt.Errorf("herdr: pane %s is in workspace %s, which workspace list doesn't show", paneID, info.Pane.WorkspaceID)
+}
+
+// LabelPane implements Client.
+func (c CLI) LabelPane(ctx context.Context, paneID, label string) error {
+	info, err := c.pane(ctx, paneID)
+	if err != nil {
+		return err
+	}
+	res, err := c.call(ctx, 30*time.Second, "tab", "get", info.Pane.TabID)
+	if err != nil {
+		return err
+	}
+	var tab struct {
+		Tab struct {
+			PaneCount int `json:"pane_count"`
+		} `json:"tab"`
+	}
+	if err := json.Unmarshal(res, &tab); err != nil || tab.Tab.PaneCount == 0 {
+		return fmt.Errorf("herdr tab get: unexpected answer %s", res)
+	}
+	if tab.Tab.PaneCount == 1 {
+		return c.run(ctx, "tab", "rename", info.Pane.TabID, label)
+	}
+	return c.run(ctx, "pane", "rename", paneID, label)
 }
 
 type workspace struct {

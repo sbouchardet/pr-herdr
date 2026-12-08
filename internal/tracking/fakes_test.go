@@ -84,13 +84,18 @@ type fakePanes struct {
 	failOpen   bool
 	failTitle  bool
 	onOpen     func()
-	workspaces map[string]string
+	infos      map[string]PaneInfo
 	failAgent  bool
 	failPrompt bool
 }
 
-func (p *fakePanes) PaneWorkspace(_ context.Context, _, pane string) (string, error) {
-	return p.workspaces[pane], nil
+func (p *fakePanes) DescribePane(_ context.Context, _, pane string) (PaneInfo, error) {
+	return p.infos[pane], nil
+}
+
+func (p *fakePanes) LabelPane(_ context.Context, session, pane, label string) error {
+	p.record("label", session, pane, label)
+	return nil
 }
 
 func (p *fakePanes) record(parts ...string) { p.calls = append(p.calls, strings.Join(parts, " | ")) }

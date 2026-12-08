@@ -129,9 +129,15 @@ user's choice.
   where a picked PR opens; the first matching `[[repos]]` entry overrides each
   field it sets (`Config.DestinationFor`). `agent` needs a `workspace` and
   `start_prompt` needs an `agent`, checked on the merged values.
-- `start_prompt` is sent once, when `discover` opens the tab, so a PR picked
-  when it's already waiting for review still gets a first prompt. `track` into
-  an existing pane never sends it: an agent may be busy there.
+- `start_prompt` is sent once, when `discover` opens the tab or `track` links
+  the PR to a pane, so a PR picked when it's already waiting for review still
+  gets a first prompt.
+- Until 2026-12-08 `track` only linked and titled the pane: an agent may be
+  busy there. The user reversed it to bring `track` close to `discover`:
+  `track` names the PR's tab after its key, or only the pane when the tab has
+  other panes (`LabelPane`), starts the repo's `agent` unless one already runs
+  in the pane, and sends `start_prompt` to the pane's agent either way. Running
+  `track` again for the pane the PR already has only refreshes its title.
 - A PR whose session is down: discover fails to open its tab and says so; panes
   of a stopped session are never untracked.
 - **pr-herdr doesn't create worktrees or check out branches**: the user decided
@@ -177,7 +183,7 @@ choice). `[[startup]]` runs `daemon start` on every herdr server start.
 ## herdr behavior (0.9.5)
 
 Verified against a live herdr:
-- `ping`, `workspace list/create`, `tab create/rename`, `pane get`;
+- `ping`, `workspace list/create`, `tab create/rename/get`, `pane get`;
 - `pane report-metadata --title` (shows as the pane title);
 - `agent start` and `agent prompt` (the agent answered);
 - the herdr CLI honors `HERDR_SOCKET_PATH`;
@@ -189,6 +195,7 @@ herdr rejects agent names outside `^[a-z][a-z0-9_-]{0,31}$` (`agentName`). The
 JSON shapes of these commands come from `herdr api schema --json`.
 
 Not verified yet:
+- `pane rename` (`LabelPane` on a tab with several panes);
 - whether a `notification show` is visible (it returns success);
 - whether pane shells get `HERDR_PANE_ID` and `HERDR_SESSION`;
 - a second *running* herdr session (only a stopped one was tried).

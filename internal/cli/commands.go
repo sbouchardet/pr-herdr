@@ -33,7 +33,9 @@ func trackCmd(e *env) *cobra.Command {
 		Use:   "track <pr>",
 		Short: "Track a PR and link it to a pane (default: the current pane)",
 		Long: "Track a PR (URL or owner/repo#N) in a pane: its events can prompt the pane's agent\n" +
-			"and its status shows as the pane title. A pane can track several PRs.\n" +
+			"and its status shows as the pane title. The tab is named after the PR (only the pane,\n" +
+			"when the tab has other panes), the repo's agent starts unless one runs in the pane,\n" +
+			"and start_prompt is sent to it. A pane can track several PRs.\n" +
 			"Requires the daemon to be running. To track a PR in a new tab, use discover.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {

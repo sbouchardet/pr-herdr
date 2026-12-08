@@ -1,6 +1,10 @@
 package herdr
 
-import "context"
+import (
+	"context"
+
+	"github.com/sbouchardet/pr-herdr/internal/tracking"
+)
 
 // Panes is the tracking core's Panes port over a Client: every call goes to
 // the given session ("" = the client's own).
@@ -16,9 +20,15 @@ func (p Panes) SetTitle(ctx context.Context, session, paneID, title string) erro
 	return p.Client.In(session).SetPaneTitle(ctx, paneID, title)
 }
 
-// PaneWorkspace implements tracking.Panes.
-func (p Panes) PaneWorkspace(ctx context.Context, session, paneID string) (string, error) {
-	return p.Client.In(session).PaneWorkspace(ctx, paneID)
+// DescribePane implements tracking.Panes.
+func (p Panes) DescribePane(ctx context.Context, session, paneID string) (tracking.PaneInfo, error) {
+	info, err := p.Client.In(session).DescribePane(ctx, paneID)
+	return tracking.PaneInfo{Workspace: info.Workspace, Agent: info.Agent}, err
+}
+
+// LabelPane implements tracking.Panes.
+func (p Panes) LabelPane(ctx context.Context, session, paneID, label string) error {
+	return p.Client.In(session).LabelPane(ctx, paneID, label)
 }
 
 // StartAgent implements tracking.Panes.

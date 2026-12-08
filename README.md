@@ -25,7 +25,9 @@ GitHub. Faster iterations, without watching the PR page.
     `[defaults]` and `[[repos]]`, optionally with an agent started in it and a
     `start_prompt` sent to it.
   - **Track by hand**: `pr-herdr track <url>` inside a herdr pane links the
-    PR to that pane.
+    PR to that pane, names the tab after the PR (or only the pane, when the
+    tab has other panes), and starts the agent and sends `start_prompt` like
+    discover does.
 - A tracked PR shows its status as its pane's title, and its events can send a
   prompt to the pane's agent. Untracking a PR leaves its pane open, titled
   `⊘ untracked`.
@@ -151,7 +153,7 @@ current PR.
 | Command | What it does | Without the daemon |
 |---|---|---|
 | `pr-herdr discover` | Opens the discover popup in herdr: the open PRs the `[discover]` searches find, the tracked ones marked `[✓]` with their pane. Tracks the PRs you check, each in a new tab; `ctrl+c` while tracking closes after the current PR. `--ui` draws it in the current terminal. | works |
-| `pr-herdr track <pr>` | Tracks an open PR (`https://github.com/acme/app/pull/7` or `acme/app#7`) and links it to the current pane. A pane can track several PRs. Refuses merged or closed PRs. | fails |
+| `pr-herdr track <pr>` | Tracks an open PR (`https://github.com/acme/app/pull/7` or `acme/app#7`) and links it to the current pane. Names the tab after the PR, or only the pane when the tab has other panes; starts the repo's `agent` in the pane unless one runs there already, and sends `start_prompt`. A pane can track several PRs. Refuses merged or closed PRs. | fails |
 | `pr-herdr track <pr> --pane w1:p2` | Same, linked to another pane. | fails |
 | `pr-herdr untrack <pr>` | Stops tracking a PR. Its pane stays open, titled `⊘ untracked`. | works |
 | `pr-herdr untrack --pane w1:p2` | Stops tracking every PR of a pane (default: the current one). | works |
@@ -214,10 +216,11 @@ start_prompt = "{actor} opened {repo}#{number} ({url}). Review it."
   `[[repos]]` entry matching the PR overrides each field of `[defaults]` it
   sets. Without a `workspace` in either, discover can't track the PR.
   `agent` needs a `workspace`, and `start_prompt` needs an `agent`.
-- **`start_prompt`** is sent once, when discover opens the PR's tab, so a PR
-  you pick when it's already waiting for review gets its first prompt.
-  `pr-herdr track` into an existing pane never sends it. Placeholders: those
-  of templates, with `{actor}` the PR's author.
+- **`start_prompt`** is sent once, when discover opens the PR's tab or
+  `pr-herdr track` links the PR to a pane, so a PR you pick when it's already
+  waiting for review gets its first prompt. `track` sends it to the agent
+  already running in the pane, if any, instead of starting one. Placeholders:
+  those of templates, with `{actor}` the PR's author.
 - **Rules** map event kinds to actions. A `prompt` rule's `template` is the
   text sent to the PR's agent. Placeholders: `{kind}` `{summary}` `{actor}`
   `{detail}` `{key}` `{repo}` `{number}` `{title}` `{url}` `{pane}`.

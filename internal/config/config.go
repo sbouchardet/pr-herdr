@@ -107,7 +107,7 @@ type Repo struct {
 	Workspace string `toml:"workspace"` // workspace label; "" = [defaults] (see DestinationFor)
 	Cwd       string `toml:"cwd"`       // directory the PR's tab opens in
 	Agent     string `toml:"agent"`     // agent kind started in the PR's pane (herdr agent start --kind)
-	// StartPrompt is sent to the agent once, when tracking the PR opens its tab.
+	// StartPrompt is sent to the agent once, when tracking the PR opens its tab or links it to a pane.
 	StartPrompt string `toml:"start_prompt"`
 	Rules       []Rule `toml:"rules"` // added to the global rules for this repo's PRs
 }

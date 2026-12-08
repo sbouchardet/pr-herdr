@@ -24,7 +24,7 @@ type Fake struct {
 	Panes        map[string]bool // nil = every pane exists
 	FailPrompt   bool
 	FailOpen     bool
-	Workspaces   map[string]string // pane id → workspace label, for PaneWorkspace
+	PaneInfos    map[string]herdr.PaneInfo // pane id → what DescribePane answers
 	tabs         int
 }
 
@@ -154,9 +154,21 @@ func (f *Fake) open(sess, workspace, label, cwd string) (string, error) {
 	return fmt.Sprintf("t%d:p1", f.tabs), nil
 }
 
-// PaneWorkspace implements herdr.Client.
-func (f *Fake) PaneWorkspace(_ context.Context, pane string) (string, error) {
-	return f.Workspaces[pane], nil
+// DescribePane implements herdr.Client.
+func (f *Fake) DescribePane(_ context.Context, pane string) (herdr.PaneInfo, error) {
+	return f.PaneInfos[pane], nil
+}
+
+// LabelPane implements herdr.Client.
+func (f *Fake) LabelPane(_ context.Context, pane, label string) error {
+	f.record("label", pane, label)
+	return nil
+}
+
+// LabelPane implements herdr.Client.
+func (s session) LabelPane(_ context.Context, pane, label string) error {
+	s.record(s.name, "label", pane, label)
+	return nil
 }
 
 // StartAgent implements herdr.Client.

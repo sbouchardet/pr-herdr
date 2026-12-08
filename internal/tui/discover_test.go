@@ -49,7 +49,7 @@ func suggestion(repo string, number int, title string, tracked *tracking.Locatio
 		Query:       "review-requested:@me",
 		Snapshot:    github.Snapshot{Repo: repo, Number: number, Title: title, State: "OPEN", Author: "marina"},
 		Tracked:     tracked,
-		Destination: config.Destination{Session: "default", Workspace: "PRs", Agent: "claude", Source: "defaults"},
+		Destination: config.Destination{Session: "default", Workspace: "PRs", Agent: "claude", Source: config.SourceDefaults},
 	}
 }
 

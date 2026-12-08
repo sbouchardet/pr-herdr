@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/sbouchardet/pr-herdr/internal/config"
 	"github.com/sbouchardet/pr-herdr/internal/tracking"
 )
 
@@ -226,7 +227,7 @@ func (m model) detail(s tracking.Suggestion, w int) string {
 		l3 = styleWarn.Render("No workspace for its tab: set workspace in [defaults] or in a [[repos]] entry.")
 	default:
 		from := "[defaults]"
-		if d.Source != "defaults" {
+		if d.Source != config.SourceDefaults {
 			from = "[[repos]] " + d.Source
 		}
 		l3 = fmt.Sprintf("Tracking opens a tab in %s › %s", d.Session, d.Workspace)

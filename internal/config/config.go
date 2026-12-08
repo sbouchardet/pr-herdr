@@ -119,7 +119,7 @@ type Destination struct {
 	Cwd         string
 	Agent       string
 	StartPrompt string
-	Source      string // "defaults" or the matching [[repos]] pattern
+	Source      string // SourceDefaults or the matching [[repos]] pattern
 }
 
 func (d Destination) with(r Repo) Destination {
@@ -143,6 +143,9 @@ func (d Destination) validate(where string) error {
 	return nil
 }
 
+// SourceDefaults is Destination.Source when [defaults] alone sets the destination.
+const SourceDefaults = "defaults"
+
 // DefaultSession is the herdr session used when neither [defaults] nor [[repos]] sets one.
 const DefaultSession = "default"
 
@@ -159,7 +162,7 @@ type Config struct {
 	Notifiers []string
 	Rules     []Rule // global: apply to every PR
 	Repos     []Repo
-	Defaults  Destination // [defaults]; Source is "defaults"
+	Defaults  Destination // [defaults]; Source is SourceDefaults
 	GitHubAPI string
 
 	Token       string
@@ -265,7 +268,7 @@ func Parse(data string) (*Config, error) {
 	fd := fc.Defaults
 	cfg.Defaults = Destination{
 		Session: fd.Session, Workspace: fd.Workspace, Cwd: expandHome(fd.Cwd),
-		Agent: fd.Agent, StartPrompt: fd.StartPrompt, Source: "defaults",
+		Agent: fd.Agent, StartPrompt: fd.StartPrompt, Source: SourceDefaults,
 	}
 	if err := cfg.Defaults.validate("[defaults]"); err != nil {
 		return nil, err

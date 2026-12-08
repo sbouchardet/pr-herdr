@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/sbouchardet/pr-herdr/internal/config"
 	"github.com/sbouchardet/pr-herdr/internal/github"
 	"github.com/sbouchardet/pr-herdr/internal/state"
 )
@@ -85,7 +86,7 @@ func TestSuggestRendersStartPromptPerPR(t *testing.T) {
 	if dest := got[0].Destination; dest.Workspace != "app PRs" || dest.StartPrompt != "Review acme/app#7 by marina" {
 		t.Errorf("acme/app destination %+v", dest)
 	}
-	if dest := got[1].Destination; dest.Workspace != "PRs" || dest.Source != "defaults" || dest.StartPrompt != "" {
+	if dest := got[1].Destination; dest.Workspace != "PRs" || dest.Source != config.SourceDefaults || dest.StartPrompt != "" {
 		t.Errorf("other/lib destination %+v", dest)
 	}
 }

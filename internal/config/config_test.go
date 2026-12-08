@@ -202,7 +202,7 @@ start_prompt = "Review {url}"
 	if got := cfg.DestinationFor("acme/app"); got != want {
 		t.Errorf("acme/app: got %+v, want %+v", got, want)
 	}
-	want = Destination{Session: "default", Workspace: "PRs", Agent: "claude", Source: "defaults"}
+	want = Destination{Session: "default", Workspace: "PRs", Agent: "claude", Source: SourceDefaults}
 	if got := cfg.DestinationFor("other/x"); got != want {
 		t.Errorf("other/x: got %+v, want %+v", got, want)
 	}

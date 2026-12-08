@@ -201,3 +201,51 @@ func TestRepoWithoutSessionUsesDefault(t *testing.T) {
 		t.Fatalf("session %q, herdr session %q", r.Session, r.HerdrSession())
 	}
 }
+
+func TestDestinationForMergesRepoOverDefaults(t *testing.T) {
+	cfg, err := Parse(`
+[defaults]
+workspace = "PRs"
+agent = "claude"
+
+[[repos]]
+repo = "acme/app"
+workspace = "app PRs"
+start_prompt = "Review {url}"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Destination{Session: "default", Workspace: "app PRs", Agent: "claude", StartPrompt: "Review {url}", Source: "acme/app"}
+	if got := cfg.DestinationFor("acme/app"); got != want {
+		t.Errorf("acme/app: got %+v, want %+v", got, want)
+	}
+	want = Destination{Session: "default", Workspace: "PRs", Agent: "claude", Source: "defaults"}
+	if got := cfg.DestinationFor("other/x"); got != want {
+		t.Errorf("other/x: got %+v, want %+v", got, want)
+	}
+}
+
+func TestStartPromptNeedsAgent(t *testing.T) {
+	for name, data := range map[string]string{
+		"defaults": "[defaults]\nworkspace = \"PRs\"\nstart_prompt = \"x\"\n",
+		"repo":     "[defaults]\nworkspace = \"PRs\"\n[[repos]]\nrepo = \"a/b\"\nstart_prompt = \"x\"\n",
+	} {
+		_, err := Parse(data)
+		if err == nil || !strings.Contains(err.Error(), "start_prompt needs agent") {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	if _, err := Parse("[defaults]\nworkspace = \"PRs\"\nagent = \"claude\"\n[[repos]]\nrepo = \"a/b\"\nstart_prompt = \"x\"\n"); err != nil {
+		t.Errorf("agent from defaults: %v", err)
+	}
+}
+
+func TestAgentNeedsWorkspaceAfterDefaults(t *testing.T) {
+	if _, err := Parse("[defaults]\nworkspace = \"PRs\"\n[[repos]]\nrepo = \"a/b\"\nagent = \"claude\"\n"); err != nil {
+		t.Errorf("workspace from defaults: %v", err)
+	}
+	if _, err := Parse("[defaults]\nagent = \"claude\"\n"); err == nil || !strings.Contains(err.Error(), "agent needs workspace") {
+		t.Errorf("defaults agent without workspace: %v", err)
+	}
+}

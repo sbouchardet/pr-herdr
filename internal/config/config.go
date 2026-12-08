@@ -3,6 +3,7 @@ package config
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -116,7 +117,40 @@ type Repo struct {
 	Workspace string `toml:"workspace"` // workspace label; "" = no automatic pane
 	Cwd       string `toml:"cwd"`       // directory the PR's tab opens in
 	Agent     string `toml:"agent"`     // agent kind started in the PR's pane (herdr agent start --kind)
-	Rules     []Rule `toml:"rules"`     // added to the global rules for this repo's PRs
+	// StartPrompt is sent to the agent once, when tracking the PR opens its tab.
+	StartPrompt string `toml:"start_prompt"`
+	Rules       []Rule `toml:"rules"` // added to the global rules for this repo's PRs
+}
+
+// Destination is where a newly tracked PR's tab opens and what starts in it.
+type Destination struct {
+	Session     string
+	Workspace   string
+	Cwd         string
+	Agent       string
+	StartPrompt string
+	Source      string // "defaults" or the matching [[repos]] pattern
+}
+
+func (d Destination) with(r Repo) Destination {
+	return Destination{
+		Session:     cmp.Or(r.Session, d.Session),
+		Workspace:   cmp.Or(r.Workspace, d.Workspace),
+		Cwd:         cmp.Or(r.Cwd, d.Cwd),
+		Agent:       cmp.Or(r.Agent, d.Agent),
+		StartPrompt: cmp.Or(r.StartPrompt, d.StartPrompt),
+		Source:      r.Repo,
+	}
+}
+
+func (d Destination) validate(where string) error {
+	if d.Agent != "" && d.Workspace == "" {
+		return fmt.Errorf("%s: agent needs workspace (the agent runs in the PR's pane)", where)
+	}
+	if d.StartPrompt != "" && d.Agent == "" {
+		return fmt.Errorf("%s: start_prompt needs agent (the prompt goes to the agent started in the PR's tab)", where)
+	}
+	return nil
 }
 
 // DefaultSession is the herdr session used when a [[repos]] entry sets none.
@@ -144,6 +178,7 @@ type Config struct {
 	Notifiers []string
 	Rules     []Rule // global: apply to every PR
 	Repos     []Repo
+	Defaults  Destination // [defaults]; Source is "defaults"
 	GitHubAPI string
 
 	Token       string
@@ -165,6 +200,13 @@ type fileConfig struct {
 	GitHub struct {
 		API string `toml:"api"`
 	} `toml:"github"`
+	Defaults struct {
+		Session     string `toml:"session"`
+		Workspace   string `toml:"workspace"`
+		Cwd         string `toml:"cwd"`
+		Agent       string `toml:"agent"`
+		StartPrompt string `toml:"start_prompt"`
+	} `toml:"defaults"`
 	Rules []Rule `toml:"rules"`
 	Repos []Repo `toml:"repos"`
 }
@@ -177,6 +219,19 @@ func (c *Config) RepoFor(repo string) *Repo {
 		}
 	}
 	return nil
+}
+
+// DestinationFor resolves where a PR of repo is tracked: [defaults], with
+// every field the first matching [[repos]] entry sets taking precedence.
+func (c *Config) DestinationFor(repo string) Destination {
+	d := c.Defaults
+	if r := c.RepoFor(repo); r != nil {
+		d = d.with(*r)
+	}
+	if d.Session == "" {
+		d.Session = DefaultSession
+	}
+	return d
 }
 
 // Follows reports whether PRs of repo are followed: every repo when [[repos]]
@@ -237,6 +292,14 @@ func Parse(data string) (*Config, error) {
 	if fc.Notify.Notifiers != nil {
 		cfg.Notifiers = fc.Notify.Notifiers
 	}
+	fd := fc.Defaults
+	cfg.Defaults = Destination{
+		Session: fd.Session, Workspace: fd.Workspace, Cwd: expandHome(fd.Cwd),
+		Agent: fd.Agent, StartPrompt: fd.StartPrompt, Source: "defaults",
+	}
+	if err := cfg.Defaults.validate("[defaults]"); err != nil {
+		return nil, err
+	}
 	anyRepoRules := false
 	for i := range fc.Repos {
 		p := &fc.Repos[i]
@@ -248,10 +311,10 @@ func Parse(data string) (*Config, error) {
 		if _, err := path.Match(p.Repo, ""); err != nil {
 			return nil, fmt.Errorf("%s: bad repo pattern: %w", where, err)
 		}
-		if p.Agent != "" && p.Workspace == "" {
-			return nil, fmt.Errorf("%s: agent needs workspace (the agent runs in the PR's pane)", where)
-		}
 		p.Cwd = expandHome(p.Cwd)
+		if err := cfg.Defaults.with(*p).validate(where); err != nil {
+			return nil, err
+		}
 		if err := normalizeRules(p.Rules, where+" rule"); err != nil {
 			return nil, err
 		}

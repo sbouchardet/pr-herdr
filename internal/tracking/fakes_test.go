@@ -86,6 +86,7 @@ type fakePanes struct {
 	onOpen       func()
 	infos        map[string]PaneInfo
 	failDescribe bool
+	failLabel    bool
 	failAgent    bool
 	failPrompt   bool
 }
@@ -99,6 +100,9 @@ func (p *fakePanes) DescribePane(_ context.Context, _, pane string) (PaneInfo, e
 
 func (p *fakePanes) LabelPane(_ context.Context, session, pane, label string) error {
 	p.record("label", session, pane, label)
+	if p.failLabel {
+		return errors.New("pane_not_found")
+	}
 	return nil
 }
 

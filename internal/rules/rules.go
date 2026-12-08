@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strings"
 
 	"github.com/sbouchardet/pr-herdr/internal/config"
@@ -50,7 +49,7 @@ func (a Action) where() string {
 // rules) triggers for an event. prompt/run need a pane, so they're skipped for
 // unlinked PRs; only_linked skips notify too.
 func Plan(cfg *config.Config, ev diff.Event, snap github.Snapshot, paneID, session string) []Action {
-	vars := Vars(ev, snap, paneID)
+	vars := diff.Vars(ev, snap, paneID)
 	var out []Action
 	for _, r := range cfg.RulesFor(snap.Repo) {
 		if !r.Matches(ev.Kind) {
@@ -59,7 +58,7 @@ func Plan(cfg *config.Config, ev diff.Event, snap github.Snapshot, paneID, sessi
 		if paneID == "" && (r.OnlyLinked || r.Action != config.ActionNotify) {
 			continue
 		}
-		a := Action{Kind: r.Action, Event: ev, PaneID: paneID, Session: session, Text: Render(r.Template, ev.Summary, vars)}
+		a := Action{Kind: r.Action, Event: ev, PaneID: paneID, Session: session, Text: diff.Render(r.Template, ev.Summary, vars)}
 		if r.Action == config.ActionNotify {
 			a.Notifiers = r.Notifiers
 			if len(a.Notifiers) == 0 {
@@ -69,34 +68,6 @@ func Plan(cfg *config.Config, ev diff.Event, snap github.Snapshot, paneID, sessi
 		out = append(out, a)
 	}
 	return out
-}
-
-// Vars are the template placeholders.
-func Vars(ev diff.Event, snap github.Snapshot, paneID string) map[string]string {
-	return map[string]string{
-		"kind":    ev.Kind,
-		"summary": ev.Summary,
-		"actor":   ev.Actor,
-		"detail":  ev.Detail,
-		"key":     ev.Key,
-		"repo":    snap.Repo,
-		"number":  fmt.Sprint(snap.Number),
-		"title":   snap.Title,
-		"url":     snap.URL,
-		"pane":    paneID,
-	}
-}
-
-var placeholder = regexp.MustCompile(`\{(\w+)\}`)
-
-// Render fills {name} placeholders; unknown names render empty. Empty template → fallback.
-func Render(template, fallback string, vars map[string]string) string {
-	if template == "" {
-		return fallback
-	}
-	return placeholder.ReplaceAllStringFunc(template, func(m string) string {
-		return vars[m[1:len(m)-1]]
-	})
 }
 
 // Executor performs planned actions.

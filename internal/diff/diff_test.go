@@ -111,3 +111,15 @@ func TestStatusLine(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestRenderFillsKnownPlaceholdersAndBlanksUnknown(t *testing.T) {
+	snap := github.Snapshot{Repo: "acme/app", Number: 7, Title: "Fix", URL: "https://github.com/acme/app/pull/7"}
+	vars := Vars(Event{Kind: "ci.failed", Key: "acme/app#7", Actor: "marina"}, snap, "w1:p2")
+	got := Render("{actor} on {repo}#{number} ({url}) in {pane}{nope}", "fallback", vars)
+	if want := "marina on acme/app#7 (https://github.com/acme/app/pull/7) in w1:p2"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	if got := Render("", "fallback", vars); got != "fallback" {
+		t.Fatalf("empty template: got %q", got)
+	}
+}

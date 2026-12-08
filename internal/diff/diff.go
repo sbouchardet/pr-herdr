@@ -3,6 +3,7 @@ package diff
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/sbouchardet/pr-herdr/internal/github"
@@ -151,4 +152,32 @@ func StatusLine(s github.Snapshot) string {
 		parts = append(parts, "conflict")
 	}
 	return strings.Join(parts, " · ")
+}
+
+// Vars are the template placeholders.
+func Vars(ev Event, snap github.Snapshot, paneID string) map[string]string {
+	return map[string]string{
+		"kind":    ev.Kind,
+		"summary": ev.Summary,
+		"actor":   ev.Actor,
+		"detail":  ev.Detail,
+		"key":     ev.Key,
+		"repo":    snap.Repo,
+		"number":  fmt.Sprint(snap.Number),
+		"title":   snap.Title,
+		"url":     snap.URL,
+		"pane":    paneID,
+	}
+}
+
+var placeholder = regexp.MustCompile(`\{(\w+)\}`)
+
+// Render fills {name} placeholders; unknown names render empty. Empty template → fallback.
+func Render(template, fallback string, vars map[string]string) string {
+	if template == "" {
+		return fallback
+	}
+	return placeholder.ReplaceAllStringFunc(template, func(m string) string {
+		return vars[m[1:len(m)-1]]
+	})
 }

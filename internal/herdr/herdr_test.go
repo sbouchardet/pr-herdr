@@ -162,3 +162,21 @@ func TestOpenPluginPane(t *testing.T) {
 		t.Fatalf("calls %q", got)
 	}
 }
+
+func TestInOwnSessionKeepsTheEnvSocket(t *testing.T) {
+	t.Setenv("HERDR_SOCKET_PATH", "/tmp/isolated.sock")
+	for _, env := range []string{"", "default", "work"} {
+		t.Setenv("HERDR_SESSION", env)
+		own := env
+		if own == "" {
+			own = "default"
+		}
+		if got := (CLI{}).In(own).(CLI); got.Socket != "" {
+			t.Errorf("HERDR_SESSION=%q: In(%q) targets %s, not the env's socket", env, own, got.Socket)
+		}
+	}
+	t.Setenv("HERDR_SESSION", "work")
+	if got := (CLI{}).In("default").(CLI); got.Socket != SessionSocket("default") {
+		t.Errorf("In(default) from work targets %q", got.Socket)
+	}
+}

@@ -7,6 +7,7 @@ package herdr
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -45,9 +46,11 @@ type CLI struct {
 	Socket string // "" = herdr's own resolution (SocketPath)
 }
 
-// In implements Client: every call then targets that session's socket.
+// In implements Client: every call then targets that session's socket. The
+// client's own session ("" or the one HERDR_SESSION names, "default" when unset)
+// keeps the client, so HERDR_SOCKET_PATH still applies to it.
 func (c CLI) In(session string) Client {
-	if session == "" {
+	if session == "" || session == cmp.Or(os.Getenv("HERDR_SESSION"), config.DefaultSession) {
 		return c
 	}
 	return CLI{Bin: c.Bin, Socket: SessionSocket(session)}

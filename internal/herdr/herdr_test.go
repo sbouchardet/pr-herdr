@@ -69,7 +69,7 @@ func TestSocketPath(t *testing.T) {
 }
 
 // fakeHerdrBin is a herdr executable that logs "$HERDR_SOCKET_PATH|args" and
-// answers like herdr 0.9.5 for the commands OpenTab uses.
+// answers like herdr 0.9.5 for the commands OpenTab and PaneWorkspace use.
 func fakeHerdrBin(t *testing.T, workspaces string) (bin, log string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -81,6 +81,7 @@ case "$1 $2" in
 "workspace list") echo '{"id":"x","result":{"type":"workspace_list","workspaces":` + workspaces + `}}' ;;
 "tab create") echo '{"id":"x","result":{"type":"tab_created","tab":{"tab_id":"w1:t2"},"root_pane":{"pane_id":"w1:p5"}}}' ;;
 "workspace create") echo '{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w2"},"tab":{"tab_id":"w2:t1"},"root_pane":{"pane_id":"w2:p1"}}}' ;;
+"pane get") echo '{"id":"x","result":{"type":"pane_info","pane":{"pane_id":"'"$3"'","workspace_id":"w1"}}}' ;;
 "tab rename") echo '{"id":"x","result":{"type":"tab_renamed"}}' ;;
 "agent start") echo '{"id":"x","error":{"code":"agent_start_timeout","message":"not ready"}}'; exit 1 ;;
 esac
@@ -148,5 +149,44 @@ func TestSessionSocket(t *testing.T) {
 	}
 	if c, ok := (CLI{}).In("").(CLI); !ok || c.Socket != "" {
 		t.Error(`In("") must keep the client's own socket`)
+	}
+}
+
+func TestOpenPluginPane(t *testing.T) {
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	bin, log := fakeHerdrBin(t, `[]`)
+	if err := (CLI{Bin: bin}).OpenPluginPane(context.Background(), "pr-herdr", "discover"); err != nil {
+		t.Fatal(err)
+	}
+	want := "|plugin pane open --plugin pr-herdr --entrypoint discover --focus"
+	if got := readCalls(t, log); len(got) != 1 || got[0] != want {
+		t.Fatalf("calls %q", got)
+	}
+}
+
+func TestInOwnSessionKeepsTheEnvSocket(t *testing.T) {
+	t.Setenv("HERDR_SOCKET_PATH", "/tmp/isolated.sock")
+	for _, env := range []string{"", "default", "work"} {
+		t.Setenv("HERDR_SESSION", env)
+		own := env
+		if own == "" {
+			own = "default"
+		}
+		if got := (CLI{}).In(own).(CLI); got.Socket != "" {
+			t.Errorf("HERDR_SESSION=%q: In(%q) targets %s, not the env's socket", env, own, got.Socket)
+		}
+	}
+	t.Setenv("HERDR_SESSION", "work")
+	if got := (CLI{}).In("default").(CLI); got.Socket != SessionSocket("default") {
+		t.Errorf("In(default) from work targets %q", got.Socket)
+	}
+}
+
+func TestPaneWorkspace(t *testing.T) {
+	t.Setenv("HERDR_SOCKET_PATH", "")
+	bin, _ := fakeHerdrBin(t, `[{"workspace_id":"w0","label":"misc"},{"workspace_id":"w1","label":"app PRs"}]`)
+	got, err := CLI{Bin: bin}.PaneWorkspace(context.Background(), "w1:p5")
+	if err != nil || got != "app PRs" {
+		t.Fatalf("got %q, %v", got, err)
 	}
 }

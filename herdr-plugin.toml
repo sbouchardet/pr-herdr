@@ -26,3 +26,18 @@ id = "untrack"
 title = "PR Herdr: stop tracking PRs in this pane"
 contexts = ["workspace"]
 command = ["/bin/sh", "bin/launch", "action", "untrack"]
+
+# The discover screen: a popup listing the PRs the [discover] searches find.
+[[panes]]
+id = "discover"
+title = "PR Herdr · discover"
+placement = "popup"
+width = "85%"
+height = "70%"
+command = ["/bin/sh", "bin/launch", "discover", "--ui"]
+
+[[actions]]
+id = "discover"
+title = "PR Herdr: discover PRs"
+contexts = ["workspace"]
+command = ["/bin/sh", "bin/launch", "discover"]

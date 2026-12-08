@@ -15,7 +15,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Interval != 120*time.Second || !cfg.Discover || len(cfg.Rules) != len(DefaultRules) {
+	if cfg.Interval != 120*time.Second || len(cfg.Rules) != len(DefaultRules) {
 		t.Fatalf("unexpected defaults %+v", cfg)
 	}
 	if !slices.Equal(cfg.Notifiers, []string{"herdr"}) {
@@ -55,18 +55,6 @@ notifiers = ["other"]
 	}
 	if !slices.Equal(r.Notifiers, []string{"other"}) {
 		t.Errorf("rule notifiers %v", r.Notifiers)
-	}
-}
-
-func TestWildcardsSkipExplicitKinds(t *testing.T) {
-	for _, on := range []string{"*", "pr.*"} {
-		r := Rule{On: []string{on}}
-		if r.Matches("pr.discovered") || !r.Matches("pr.merged") {
-			t.Errorf("%q: pr.discovered must need its own name", on)
-		}
-	}
-	if !(Rule{On: []string{"*", "pr.discovered"}}).Matches("pr.discovered") {
-		t.Error("named pr.discovered not matched")
 	}
 }
 
@@ -150,18 +138,12 @@ cwd = "~/src"
 		t.Fatal(err)
 	}
 	p := cfg.RepoFor("ACME/App")
-	if p == nil || p.HerdrSession() != "default" || p.Cwd != filepath.Join(home, "src") {
+	if p == nil || cfg.DestinationFor("acme/app").Session != DefaultSession || p.Cwd != filepath.Join(home, "src") {
 		t.Fatalf("repo %+v", p)
-	}
-	if cfg.Follows("other/x") || !cfg.Follows("acme/x") {
-		t.Error("Follows wrong")
 	}
 	// Repo rules exist, so the built-in default rules don't apply.
 	if len(cfg.Rules) != 0 || len(cfg.RulesFor("acme/x")) != 1 || len(cfg.RulesFor("other/x")) != 0 {
 		t.Errorf("rules: global %d, acme %d", len(cfg.Rules), len(cfg.RulesFor("acme/x")))
-	}
-	if noRepos, _ := Parse(""); !noRepos.Follows("any/repo") {
-		t.Error("without repos every repo is followed")
 	}
 }
 
@@ -197,7 +179,62 @@ func TestRepoWithoutSessionUsesDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := cfg.Repos[0]; r.Session != "" || r.HerdrSession() != DefaultSession {
-		t.Fatalf("session %q, herdr session %q", r.Session, r.HerdrSession())
+	if got := cfg.DestinationFor("a/b").Session; got != DefaultSession {
+		t.Fatalf("session %q, want %q", got, DefaultSession)
+	}
+}
+
+func TestDestinationForMergesRepoOverDefaults(t *testing.T) {
+	cfg, err := Parse(`
+[defaults]
+workspace = "PRs"
+agent = "claude"
+
+[[repos]]
+repo = "acme/app"
+workspace = "app PRs"
+start_prompt = "Review {url}"
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Destination{Session: "default", Workspace: "app PRs", Agent: "claude", StartPrompt: "Review {url}", Source: "acme/app"}
+	if got := cfg.DestinationFor("acme/app"); got != want {
+		t.Errorf("acme/app: got %+v, want %+v", got, want)
+	}
+	want = Destination{Session: "default", Workspace: "PRs", Agent: "claude", Source: SourceDefaults}
+	if got := cfg.DestinationFor("other/x"); got != want {
+		t.Errorf("other/x: got %+v, want %+v", got, want)
+	}
+}
+
+func TestStartPromptNeedsAgent(t *testing.T) {
+	for name, data := range map[string]string{
+		"defaults": "[defaults]\nworkspace = \"PRs\"\nstart_prompt = \"x\"\n",
+		"repo":     "[defaults]\nworkspace = \"PRs\"\n[[repos]]\nrepo = \"a/b\"\nstart_prompt = \"x\"\n",
+	} {
+		_, err := Parse(data)
+		if err == nil || !strings.Contains(err.Error(), "start_prompt needs agent") {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	if _, err := Parse("[defaults]\nworkspace = \"PRs\"\nagent = \"claude\"\n[[repos]]\nrepo = \"a/b\"\nstart_prompt = \"x\"\n"); err != nil {
+		t.Errorf("agent from defaults: %v", err)
+	}
+}
+
+func TestAgentNeedsWorkspaceAfterDefaults(t *testing.T) {
+	if _, err := Parse("[defaults]\nworkspace = \"PRs\"\n[[repos]]\nrepo = \"a/b\"\nagent = \"claude\"\n"); err != nil {
+		t.Errorf("workspace from defaults: %v", err)
+	}
+	if _, err := Parse("[defaults]\nagent = \"claude\"\n"); err == nil || !strings.Contains(err.Error(), "agent needs workspace") {
+		t.Errorf("defaults agent without workspace: %v", err)
+	}
+}
+
+func TestDiscoverEnabledIsUnknown(t *testing.T) {
+	_, err := Parse("[discover]\nenabled = true\n")
+	if err == nil || !strings.Contains(err.Error(), "unknown config keys: discover.enabled") {
+		t.Fatalf("got %v", err)
 	}
 }

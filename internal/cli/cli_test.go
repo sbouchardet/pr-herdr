@@ -5,12 +5,15 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sbouchardet/pr-herdr/internal/daemon"
+	"github.com/sbouchardet/pr-herdr/internal/github"
 	"github.com/sbouchardet/pr-herdr/internal/herdr/herdrtest"
 	"github.com/sbouchardet/pr-herdr/internal/state"
+	"github.com/sbouchardet/pr-herdr/internal/tracking"
 )
 
 func testEnv(t *testing.T) (*env, *bytes.Buffer) {
@@ -47,8 +50,31 @@ func TestTrackRequiresDaemon(t *testing.T) {
 func TestTrackNeedsPane(t *testing.T) {
 	e, _ := testEnv(t)
 	t.Setenv("HERDR_PANE_ID", "")
-	if err := run(e, "track", "acme/app#7"); err == nil || !strings.Contains(err.Error(), "--no-pane") {
+	if err := run(e, "track", "acme/app#7"); err == nil || !strings.Contains(err.Error(), "not inside a herdr pane: pass --pane ID") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestTrackNoPaneFlagIsGone(t *testing.T) {
+	e, _ := testEnv(t)
+	if err := run(e, "track", "acme/app#7", "--no-pane"); err == nil || !strings.Contains(err.Error(), "unknown flag: --no-pane") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestUntrackKeepsPaneTitle(t *testing.T) {
+	e, _ := testEnv(t)
+	snap := &github.Snapshot{Repo: "acme/app", Number: 7, State: "OPEN"}
+	_ = e.store.Update(func(st *state.State) error {
+		st.PRs["acme/app#7"] = &state.Entry{PaneID: "w1:p1", Snapshot: snap}
+		return nil
+	})
+	if err := run(e, "untrack", "acme/app#7"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"title | w1:p1 | ⊘ untracked · PR #7"}
+	if got := e.herdr.(*herdrtest.Fake).Recorded(); !slices.Equal(got, want) {
+		t.Fatalf("herdr calls %q", got)
 	}
 }
 
@@ -105,5 +131,49 @@ func TestDaemonStartNeedsHerdr(t *testing.T) {
 	e.herdr.(*herdrtest.Fake).Dead = true
 	if err := run(e, "daemon", "start"); err == nil || !strings.Contains(err.Error(), "alongside herdr") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDiscoverOutsideHerdrNeedsUI(t *testing.T) {
+	e, _ := testEnv(t)
+	e.herdr.(*herdrtest.Fake).Dead = true
+	if err := run(e, "discover"); err == nil || !strings.Contains(err.Error(), "run it inside herdr, or pass --ui to draw it here") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestDiscoverOpensThePopup(t *testing.T) {
+	e, _ := testEnv(t)
+	if err := run(e, "discover"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"pluginpane | pr-herdr | discover"}
+	if got := e.herdr.(*herdrtest.Fake).Recorded(); !slices.Equal(got, want) {
+		t.Fatalf("herdr calls %q", got)
+	}
+}
+
+func TestDiscoverScreenShowsSetupErrors(t *testing.T) {
+	e, _ := testEnv(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/config.toml", []byte("[discover]\nenabled = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERDR_PLUGIN_CONFIG_DIR", dir)
+	d, tr := e.discoverPorts(context.Background(), discardLogger())
+	if _, err := d.Suggest(context.Background()); err == nil || !strings.Contains(err.Error(), "unknown config keys: discover.enabled") {
+		t.Fatalf("Suggest: %v", err)
+	}
+	if _, err := tr.Track(context.Background(), "acme/app#7", tracking.Target{}); err == nil {
+		t.Fatal("Track should fail too")
+	}
+}
+
+func TestCallerSessionIsAbsolute(t *testing.T) {
+	for env, want := range map[string]string{"": "default", "default": "default", "work": "work"} {
+		t.Setenv("HERDR_SESSION", env)
+		if got := callerSession(); got != want {
+			t.Errorf("HERDR_SESSION=%q: got %q, want %q", env, got, want)
+		}
 	}
 }

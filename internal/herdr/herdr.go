@@ -7,6 +7,7 @@ package herdr
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -31,8 +32,12 @@ type Client interface {
 	// OpenTab opens a tab labelled label in the workspace labelled workspace
 	// (created if missing), with cwd as its directory, and returns its pane id.
 	OpenTab(ctx context.Context, workspace, label, cwd string) (paneID string, err error)
+	// PaneWorkspace returns the label of the workspace the pane is in.
+	PaneWorkspace(ctx context.Context, paneID string) (string, error)
 	// StartAgent starts an agent of the given kind in a pane at a shell prompt.
 	StartAgent(ctx context.Context, paneID, name, kind string) error
+	// OpenPluginPane opens a pane entrypoint of a plugin with the placement its manifest sets, focused.
+	OpenPluginPane(ctx context.Context, plugin, entrypoint string) error
 	// In returns a client for a named herdr session ("" = this client's own).
 	In(session string) Client
 }
@@ -43,9 +48,11 @@ type CLI struct {
 	Socket string // "" = herdr's own resolution (SocketPath)
 }
 
-// In implements Client: every call then targets that session's socket.
+// In implements Client: every call then targets that session's socket. The
+// client's own session ("" or the one HERDR_SESSION names, "default" when unset)
+// keeps the client, so HERDR_SOCKET_PATH still applies to it.
 func (c CLI) In(session string) Client {
-	if session == "" {
+	if session == "" || session == cmp.Or(os.Getenv("HERDR_SESSION"), config.DefaultSession) {
 		return c
 	}
 	return CLI{Bin: c.Bin, Socket: SessionSocket(session)}
@@ -96,18 +103,9 @@ func (c CLI) call(ctx context.Context, timeout time.Duration, args ...string) (j
 
 // OpenTab implements Client.
 func (c CLI) OpenTab(ctx context.Context, workspace, label, cwd string) (string, error) {
-	res, err := c.call(ctx, 30*time.Second, "workspace", "list")
+	workspaces, err := c.workspaces(ctx)
 	if err != nil {
 		return "", err
-	}
-	var list struct {
-		Workspaces []struct {
-			ID    string `json:"workspace_id"`
-			Label string `json:"label"`
-		} `json:"workspaces"`
-	}
-	if err := json.Unmarshal(res, &list); err != nil {
-		return "", fmt.Errorf("herdr workspace list: %w", err)
 	}
 	var created struct {
 		Tab struct {
@@ -123,7 +121,7 @@ func (c CLI) OpenTab(ctx context.Context, workspace, label, cwd string) (string,
 		}
 		return append(args, "--no-focus")
 	}
-	for _, w := range list.Workspaces {
+	for _, w := range workspaces {
 		if w.Label == workspace {
 			res, err := c.call(ctx, 30*time.Second, withCwd("tab", "create", "--workspace", w.ID, "--label", label)...)
 			if err != nil {
@@ -136,7 +134,7 @@ func (c CLI) OpenTab(ctx context.Context, workspace, label, cwd string) (string,
 		}
 	}
 	// A new workspace comes with a first tab: use it for this PR.
-	res, err = c.call(ctx, 30*time.Second, withCwd("workspace", "create", "--label", workspace)...)
+	res, err := c.call(ctx, 30*time.Second, withCwd("workspace", "create", "--label", workspace)...)
 	if err != nil {
 		return "", err
 	}
@@ -149,10 +147,60 @@ func (c CLI) OpenTab(ctx context.Context, workspace, label, cwd string) (string,
 	return created.RootPane.ID, nil
 }
 
+// PaneWorkspace implements Client.
+func (c CLI) PaneWorkspace(ctx context.Context, paneID string) (string, error) {
+	res, err := c.call(ctx, 30*time.Second, "pane", "get", paneID)
+	if err != nil {
+		return "", err
+	}
+	var info struct {
+		Pane struct {
+			WorkspaceID string `json:"workspace_id"`
+		} `json:"pane"`
+	}
+	if err := json.Unmarshal(res, &info); err != nil || info.Pane.WorkspaceID == "" {
+		return "", fmt.Errorf("herdr pane get: unexpected answer %s", res)
+	}
+	workspaces, err := c.workspaces(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, w := range workspaces {
+		if w.ID == info.Pane.WorkspaceID {
+			return w.Label, nil
+		}
+	}
+	return "", fmt.Errorf("herdr: pane %s is in workspace %s, which workspace list doesn't show", paneID, info.Pane.WorkspaceID)
+}
+
+type workspace struct {
+	ID    string `json:"workspace_id"`
+	Label string `json:"label"`
+}
+
+func (c CLI) workspaces(ctx context.Context) ([]workspace, error) {
+	res, err := c.call(ctx, 30*time.Second, "workspace", "list")
+	if err != nil {
+		return nil, err
+	}
+	var list struct {
+		Workspaces []workspace `json:"workspaces"`
+	}
+	if err := json.Unmarshal(res, &list); err != nil {
+		return nil, fmt.Errorf("herdr workspace list: %w", err)
+	}
+	return list.Workspaces, nil
+}
+
 // StartAgent implements Client. herdr waits for the agent to be ready, hence the long timeout.
 func (c CLI) StartAgent(ctx context.Context, paneID, name, kind string) error {
 	_, err := c.call(ctx, 2*time.Minute, "agent", "start", name, "--kind", kind, "--pane", paneID, "--timeout", "90000")
 	return err
+}
+
+// OpenPluginPane implements Client.
+func (c CLI) OpenPluginPane(ctx context.Context, plugin, entrypoint string) error {
+	return c.run(ctx, "plugin", "pane", "open", "--plugin", plugin, "--entrypoint", entrypoint, "--focus")
 }
 
 // PaneExists reports whether herdr knows the pane.

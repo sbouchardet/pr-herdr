@@ -8,16 +8,16 @@ How pr-herdr is built, and why. What each command does for users is in the
 `cmd/pr-herdr` → `internal/cli` (cobra) wires everything. One cycle
 (`poller.Cycle`):
 
-1. GitHub searches discover PRs (`[discover] queries`), filtered to the repos in
-   `[[repos]]` (`Config.Follows`).
+1. PRs without a pane are untracked: their pane is gone, or an older version
+   tracked them without one (`untrackPaneless`).
 2. A snapshot of every tracked PR is fetched (`github`, GraphQL, flattened).
 3. `diff.Diff(old, new)` turns snapshot changes into events, and the state is saved.
 4. `rules.Plan` turns each event into actions: global `[[rules]]` plus the PR's
    `[[repos.rules]]` (`Config.RulesFor`).
 5. `rules.Executor` performs them through notifiers or the herdr client.
-6. `place` opens a tab for new PRs of repos with a `workspace`.
-7. `announce` delivers the pending `pr.discovered` events (steps 4–5), now that
-   their PRs have a pane.
+
+The daemon never adds a PR: `discover` and `track` do, through the tracking
+core.
 
 ## Decisions
 
@@ -43,10 +43,15 @@ so a dry run prints exactly what the daemon would do.
 - Through the herdr CLI (`HERDR_BIN_PATH`, else PATH), as herdr's plugin docs
   recommend. The one exception is `Ping`, which dials the API socket directly.
 - `Client.In(session)` targets another herdr session by setting
-  `HERDR_SOCKET_PATH` for the CLI; `""` is the daemon's own session. Pane ids are
-  per session, so state entries and actions carry their session. Panes of a
+  `HERDR_SOCKET_PATH` for the CLI; `""` and the client's own session (the one
+  `HERDR_SESSION` names, `default` when unset) keep the client, so an isolating
+  `HERDR_SOCKET_PATH` still applies. Pane ids are per session, so state entries and
+  actions carry their session: `track` and `untrack` always write the caller's
+  session by name; `""` survives only in a 0.1 state, read as the daemon's own. Panes of a
   session that's down are never unlinked: they may come back with it.
 - `herdrtest.Fake` is the shared test double.
+- `herdr.Panes` adapts a `Client` to the tracking core's `Panes` port (the
+  session is a parameter of each call).
 
 ### Notifiers
 
@@ -58,11 +63,12 @@ the herdr client.
 
 ### State, config and token
 
-- The state (`state.json`, daemon files) lives in `~/.local/state/pr-herdr`
+- The state (`state.json`, daemon files, `discover.log`) lives in `~/.local/state/pr-herdr`
   (`PR_HERDR_STATE_DIR` overrides it). It **ignores `HERDR_PLUGIN_STATE_DIR` on
   purpose**: `track` runs in pane shells, which lack the plugin env vars, and must
   share the state with the daemon. Every write goes through `Store.Update` (flock
-  and atomic rename); GitHub calls stay outside the lock.
+  and atomic rename); GitHub calls stay outside the lock. `discover` logs to
+  `discover.log` there, because stderr would draw over its screen.
 - The config dir is **always herdr's**: `HERDR_PLUGIN_CONFIG_DIR`, else what
   `herdr plugin config-dir pr-herdr` answers, else the same path built with
   herdr's rule (`$XDG_CONFIG_HOME/herdr/plugins/config/pr-herdr`). Never a
@@ -75,43 +81,59 @@ the herdr client.
 
 The first snapshot of a PR is a baseline: no events. Reviews are diffed by id,
 comments by count. A PR that's no longer open is dropped after its last event; a
-discovered PR without a pane is dropped when it leaves the search results; a dead
-pane is unlinked, not untracked. A GraphQL `NOT_FOUND` means the PR is gone, not
-an error. The event kinds in `diff.Kinds`, `Diff`, `Discovered`, the README and
-`config.example.toml` must stay in sync.
+PR whose pane is gone is untracked. A GraphQL `NOT_FOUND` means the PR is gone,
+not an error. The event kinds in `diff.Kinds`, `Diff`, the README and
+`config.example.toml` must stay in sync. `diff.Vars` and `diff.Render` fill the
+templates of rules and of `start_prompt`.
 
-`pr.discovered` is the one exception to the baseline (issue #3, decided with the
-user):
+### The tracking core
 
-- Only a rule that names it matches it: `"*"` and `"pr.*"` skip it
-  (`config.ExplicitKinds`), so a broad rule, the default notify-all included,
-  never fires for every PR a new search or repo brings in.
-- A PR a search brings in that isn't tracked yet gets `Entry.Discovered` (the
-  first query that found it, in config order): the event is pending. `track`
-  never sets it.
-- It's delivered by `announce`, after `place`, so a `prompt` rule targets the
-  PR's new pane, whose agent `StartAgent` waited for. A PR whose tab is still
-  due (session down, `OpenTab` failed) keeps it pending; any other PR gets it
-  at once, without a pane. It's cleared before the actions run, like other
-  events are saved before theirs. A dry run shows a due tab's pane as
-  `(new tab)`.
-- No PR is marked before `State.Baselined`, set by the first cycle whose
-  searches all answered: starting pr-herdr (or a failed search on that first
-  cycle) doesn't announce every open PR. A search or repo added later does
-  announce the PRs it brings in.
-- A discovered PR without a pane is dropped when it leaves the results, so it's
-  announced again if it comes back (e.g. a review requested again).
+`internal/tracking` decides which PRs are tracked, behind ports: hexagonal is
+applied to this responsibility only (the user's choice); the daemon and the
+poller are not restructured.
 
-### Repos and tabs (decided with the user)
+- Use cases: `Discovery` implements `Discoverer` (`Suggest`); `Tracking`
+  implements `Tracker` (`Track`) and `Untracker` (`Untrack`). The discover
+  screen gets only `Discoverer` and `Tracker`.
+- `Track` returns a `TrackResult`: the PR's `Location` and which steps ran
+  (`AlreadyTracked`, `OpenedTab`, `AgentStarted`, `PromptSent`). An error with a
+  pane in the result means the PR is tracked and a later step (agent, prompt)
+  failed; the screen shows it as a warning, not a failure.
+- `Track` stores a PR under GitHub's spelling of its key (`Snapshot.Ref`), and
+  rechecks the entry under the state lock after opening a tab: a pane linked by
+  another process meanwhile wins, and the new tab is titled untracked. Linking a
+  PR to another pane titles the pane it leaves untracked.
+- Outbound ports: `PRSource` (`github.Client`), `TrackedStore`
+  (`state.Store`), `Panes` (`herdr.Panes`). The core imports only `config`,
+  `diff`, `github` and `state`.
+- Inbound adapters: the discover screen (`internal/tui`), and the `track`,
+  `untrack` and untrack-action commands. Wiring is in `internal/cli`.
+- `untrack` wires `Tracking` without config or GitHub, so it works without a
+  token.
 
-- With `[[repos]]`, only PRs of the listed repos are followed; without it, every
-  discovered PR is, with notifications only. `track` works for any PR.
-- A repo with a `workspace` gets one tab per PR, opened automatically the first
-  time the PR is seen, in the repo's `session` (herdr's `default` session when
-  it's not set; `doctor` says so) and `cwd`, optionally with an
-  `agent`. It's opened **once** (`Entry.Placed`): a closed tab isn't reopened,
-  and hand-tracked PRs never get one. A PR whose session is down waits, with
-  notifications only. Tabs of merged or closed PRs stay open.
+### Discover and tabs (decided with the user)
+
+Until 2026-12-08 the daemon ran the `[discover]` searches every cycle and
+tracked everything they found, opening a tab for PRs of a repo with a
+`workspace` and firing `pr.discovered` for them. The user reversed it: not
+everything a search finds deserves a pane and an agent, so tracking is the
+user's choice.
+
+- The daemon runs no search. `pr-herdr discover` (a herdr popup) lists the open
+  PRs the searches find, from any repo (narrowing belongs in the query), and
+  tracks the PRs the user checks. `pr.discovered`, `place` and the baseline are gone.
+- **A tracked PR always has a pane.** `discover` opens a tab per PR; `track`
+  links the current pane (`--no-pane` is gone). Closing the pane untracks the
+  PR; `untrack` keeps the pane and titles it `⊘ untracked · <status>`.
+- `[defaults]` (`session`, `workspace`, `cwd`, `agent`, `start_prompt`) says
+  where a picked PR opens; the first matching `[[repos]]` entry overrides each
+  field it sets (`Config.DestinationFor`). `agent` needs a `workspace` and
+  `start_prompt` needs an `agent`, checked on the merged values.
+- `start_prompt` is sent once, when `discover` opens the tab, so a PR picked
+  when it's already waiting for review still gets a first prompt. `track` into
+  an existing pane never sends it: an agent may be busy there.
+- A PR whose session is down: discover fails to open its tab and says so; panes
+  of a stopped session are never untracked.
 - **pr-herdr doesn't create worktrees or check out branches**: the user decided
   that's not its job (and herdr's own worktrees are one workspace each). Prompts
   tell the agent what to do.
@@ -120,7 +142,10 @@ user):
 
 ### Plugin manifest
 
-`herdr-plugin.toml` runs every command as `["/bin/sh", "bin/launch", …]`: herdr
+`herdr-plugin.toml` declares the `discover` pane as a `popup` (herdr draws no
+widget for plugins: the plugin draws its own TUI in a terminal), and a
+"discover PRs" action that runs `pr-herdr discover`, which asks herdr to open
+that pane. `herdr-plugin.toml` runs every command as `["/bin/sh", "bin/launch", …]`: herdr
 runs plugin commands without a shell, from the plugin directory, and its PATH may
 lack `~/.local/bin`. `bin/launch` execs the installed CLI (PATH, then
 `~/.local/bin`) and shows a herdr notification when it's missing. There's no
@@ -145,6 +170,8 @@ choice). `[[startup]]` runs `daemon start` on every herdr server start.
 - `daemon run`: it would duplicate `poll`.
 - A Ctrl+click link handler, and a `track` plugin action: a pane may display
   other panes' PRs, so a click doesn't mean the pane owns the PR.
+- A notification of new search results: the user opens `discover` when they
+  want to look.
 - A `completion` command.
 
 ## herdr behavior (0.9.5)
@@ -155,7 +182,8 @@ Verified against a live herdr:
 - `agent start` and `agent prompt` (the agent answered);
 - the herdr CLI honors `HERDR_SOCKET_PATH`;
 - the plugin, linked: `[[startup]]` starts the daemon, actions run through
-  `bin/launch` and receive `HERDR_PANE_ID`.
+  `bin/launch` and receive `HERDR_PANE_ID`;
+- a plugin `popup` pane, opened with `plugin pane open`.
 
 herdr rejects agent names outside `^[a-z][a-z0-9_-]{0,31}$` (`agentName`). The
 JSON shapes of these commands come from `herdr api schema --json`.

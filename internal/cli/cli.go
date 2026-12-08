@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/sbouchardet/pr-herdr/internal/poller"
 	"github.com/sbouchardet/pr-herdr/internal/rules"
 	"github.com/sbouchardet/pr-herdr/internal/state"
+	"github.com/sbouchardet/pr-herdr/internal/tracking"
 )
 
 // Version is set at build time with -ldflags "-X github.com/sbouchardet/pr-herdr/internal/cli.Version=…".
@@ -80,7 +82,7 @@ func NewRoot(e *env) *cobra.Command {
 	root.SetOut(e.stdout)
 	root.CompletionOptions.DisableDefaultCmd = true // not in the agreed command set
 	root.AddCommand(
-		trackCmd(e), untrackCmd(e), listCmd(e),
+		trackCmd(e), untrackCmd(e), discoverCmd(e), listCmd(e),
 		pollCmd(e), daemonCmd(e),
 		eventsCmd(e), doctorCmd(e), versionCmd(e),
 		actionCmd(e),
@@ -121,6 +123,56 @@ func (e *env) newPoller(ctx context.Context, log *slog.Logger) (*poller.Poller, 
 	}, nil
 }
 
+// newTracking wires the tracking core from the current config.
+func (e *env) newTracking(ctx context.Context, log *slog.Logger) (*tracking.Tracking, error) {
+	cfg, err := config.Load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	gh, err := github.New(cfg.Token, cfg.GitHubAPI)
+	if err != nil {
+		return nil, err
+	}
+	return &tracking.Tracking{Cfg: cfg, GH: gh, Store: e.store, Panes: herdr.Panes{Client: e.herdr}, Log: log}, nil
+}
+
+// discoverPorts wires the discover screen's use cases from the current config.
+// A setup error comes back from every call, so the screen shows it instead of
+// the popup closing at once.
+func (e *env) discoverPorts(ctx context.Context, log *slog.Logger) (tracking.Discoverer, tracking.Tracker) {
+	t, err := e.newTracking(ctx, log)
+	if err != nil {
+		return failedSetup{err}, failedSetup{err}
+	}
+	return &tracking.Discovery{Cfg: t.Cfg, GH: t.GH, Store: e.store}, t
+}
+
+type failedSetup struct{ err error }
+
+func (f failedSetup) Suggest(context.Context) ([]tracking.Suggestion, error) { return nil, f.err }
+
+func (f failedSetup) Track(context.Context, string, tracking.Target) (tracking.TrackResult, error) {
+	return tracking.TrackResult{}, f.err
+}
+
+// discoverLog is where the discover screen logs: stderr would draw over it.
+func (e *env) discoverLog() (*slog.Logger, func(), error) {
+	if err := os.MkdirAll(e.paths.Dir, 0o755); err != nil {
+		return nil, nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(e.paths.Dir, "discover.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil, nil, err
+	}
+	return slog.New(slog.NewTextHandler(f, nil)), func() { _ = f.Close() }, nil
+}
+
+// untracker wires a Tracker for Untrack only, which needs neither the config
+// nor GitHub, so untrack works without a token.
+func (e *env) untracker(log *slog.Logger) tracking.Untracker {
+	return &tracking.Tracking{Store: e.store, Panes: herdr.Panes{Client: e.herdr}, Log: log}
+}
+
 func (e *env) requireDaemon(ctx context.Context) error {
 	if _, err := (daemon.Client{Paths: e.paths}).Status(ctx); err != nil {
 		if errors.Is(err, daemon.ErrNotRunning) {
@@ -132,3 +184,7 @@ func (e *env) requireDaemon(ctx context.Context) error {
 }
 
 func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+
+func stderrLogger(cmd *cobra.Command) *slog.Logger {
+	return slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: slog.LevelWarn}))
+}

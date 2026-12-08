@@ -3,15 +3,15 @@ package diff
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/sbouchardet/pr-herdr/internal/github"
 )
 
 // Kinds lists every event kind, matchable in config rules (exact, "prefix.*" or "*").
-// Keep in sync with Diff, Discovered, the README and config.example.toml.
+// Keep in sync with Diff, the README and config.example.toml.
 var Kinds = []string{
-	"pr.discovered",
 	"review.approved",
 	"review.changes_requested",
 	"review.commented",
@@ -41,18 +41,6 @@ type Event struct {
 	Summary string `json:"summary"` // one human-readable line
 	Actor   string `json:"actor,omitempty"`
 	Detail  string `json:"detail,omitempty"`
-}
-
-// Discovered is the event of a PR a [discover] search just brought in. query is
-// the search that found it.
-func Discovered(key string, s github.Snapshot, query string) Event {
-	return Event{
-		Kind:    "pr.discovered",
-		Key:     key,
-		Summary: fmt.Sprintf("New PR %s by %s: %s", s.Ref(), s.Author, s.Title),
-		Actor:   s.Author,
-		Detail:  query,
-	}
 }
 
 // Diff returns the events between old and new. A nil old is the first snapshot
@@ -151,4 +139,32 @@ func StatusLine(s github.Snapshot) string {
 		parts = append(parts, "conflict")
 	}
 	return strings.Join(parts, " · ")
+}
+
+// Vars are the template placeholders.
+func Vars(ev Event, snap github.Snapshot, paneID string) map[string]string {
+	return map[string]string{
+		"kind":    ev.Kind,
+		"summary": ev.Summary,
+		"actor":   ev.Actor,
+		"detail":  ev.Detail,
+		"key":     ev.Key,
+		"repo":    snap.Repo,
+		"number":  fmt.Sprint(snap.Number),
+		"title":   snap.Title,
+		"url":     snap.URL,
+		"pane":    paneID,
+	}
+}
+
+var placeholder = regexp.MustCompile(`\{(\w+)\}`)
+
+// Render fills {name} placeholders; unknown names render empty. Empty template → fallback.
+func Render(template, fallback string, vars map[string]string) string {
+	if template == "" {
+		return fallback
+	}
+	return placeholder.ReplaceAllStringFunc(template, func(m string) string {
+		return vars[m[1:len(m)-1]]
+	})
 }

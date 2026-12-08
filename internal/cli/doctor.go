@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -51,8 +52,10 @@ func doctorCmd(e *env) *cobra.Command {
 			check("herdr", e.herdr.Ping(ctx), "answering on "+herdr.SocketPath())
 
 			if cfg != nil {
+				detail, err := defaultsCheck(cfg)
+				check("defaults", err, detail)
 				for _, p := range cfg.Repos {
-					check("repo", repoCheck(p), repoDetail(ctx, e.herdr, p))
+					check("repo", repoCheck(p), repoDetail(ctx, e.herdr, cfg, p))
 				}
 			}
 
@@ -111,7 +114,7 @@ func githubLogin(ctx context.Context, cfg *config.Config) (string, error) {
 }
 
 // repoCheck fails only on what config can fix: a cwd that isn't a directory.
-// A session that isn't running is normal (its tabs wait for it).
+// A session that isn't running is reported by repoDetail, not failed.
 func repoCheck(p config.Repo) error {
 	if p.Cwd == "" {
 		return nil
@@ -122,17 +125,49 @@ func repoCheck(p config.Repo) error {
 	return nil
 }
 
-func repoDetail(ctx context.Context, h herdr.Client, p config.Repo) string {
-	if p.Workspace == "" {
-		return p.Repo + ": notifications and rules only (no workspace)"
+// defaultsCheck fails when no PR can get a tab from discover: no workspace in
+// [defaults] nor in any [[repos]] entry.
+func defaultsCheck(cfg *config.Config) (string, error) {
+	d := cfg.Defaults
+	if d.Workspace != "" {
+		d.Session = cmp.Or(d.Session, config.DefaultSession)
+		parts := []string{fmt.Sprintf("session %q, workspace %q", d.Session, d.Workspace)}
+		return strings.Join(append(parts, agentParts(d)...), ", "), nil
 	}
-	session := fmt.Sprintf("session %q", p.HerdrSession())
-	if p.Session == "" {
-		session += " (no session configured, using the default)"
+	for _, p := range cfg.Repos {
+		if p.Workspace != "" {
+			return "no workspace: PRs of other repos can't be tracked from discover", nil
+		}
 	}
-	state := "running"
-	if h.In(p.HerdrSession()).Ping(ctx) != nil {
-		state = "not running; tabs wait for it"
+	return "", errors.New("no workspace in [defaults] nor in any [[repos]]: discover can't open a tab for any PR")
+}
+
+func agentParts(d config.Destination) []string {
+	if d.Agent == "" {
+		return []string{"no agent"}
 	}
-	return fmt.Sprintf("%s → workspace %q in %s, %s", p.Repo, p.Workspace, session, state)
+	prompt := "no start_prompt"
+	if d.StartPrompt != "" {
+		prompt = "start_prompt"
+	}
+	return []string{"agent " + d.Agent, prompt}
+}
+
+func repoDetail(ctx context.Context, h herdr.Client, cfg *config.Config, p config.Repo) string {
+	d := cfg.DestinationFor(p.Repo)
+	if d.Workspace == "" {
+		return p.Repo + ": no workspace here nor in [defaults]; discover can't track its PRs"
+	}
+	s := fmt.Sprintf("%s → workspace %q in session %q", p.Repo, d.Workspace, d.Session)
+	if h.In(d.Session).Ping(ctx) != nil {
+		s += " (not running; discover can't open tabs there)"
+	}
+	if d.Agent == "" {
+		return s
+	}
+	s += ", agent " + d.Agent
+	if d.StartPrompt != "" {
+		s += ", start_prompt"
+	}
+	return s
 }

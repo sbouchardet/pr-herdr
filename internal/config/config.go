@@ -104,7 +104,7 @@ func (s *StringList) UnmarshalTOML(v any) error {
 // their panes go and which extra rules apply to them.
 type Repo struct {
 	Repo      string `toml:"repo"`      // "owner/repo" or a glob such as "owner/*"
-	Session   string `toml:"session"`   // herdr session; "" = DefaultSession (see HerdrSession)
+	Session   string `toml:"session"`   // herdr session; "" = DefaultSession (see DestinationFor)
 	Workspace string `toml:"workspace"` // workspace label; "" = no automatic pane
 	Cwd       string `toml:"cwd"`       // directory the PR's tab opens in
 	Agent     string `toml:"agent"`     // agent kind started in the PR's pane (herdr agent start --kind)
@@ -144,16 +144,8 @@ func (d Destination) validate(where string) error {
 	return nil
 }
 
-// DefaultSession is the herdr session used when a [[repos]] entry sets none.
+// DefaultSession is the herdr session used when neither [defaults] nor [[repos]] sets one.
 const DefaultSession = "default"
-
-// HerdrSession is the herdr session the repo's tabs go to: Session, or DefaultSession.
-func (p Repo) HerdrSession() string {
-	if p.Session == "" {
-		return DefaultSession
-	}
-	return p.Session
-}
 
 // Matches reports whether the entry covers a repo ("owner/repo", case-insensitive).
 func (p Repo) Matches(repo string) bool {

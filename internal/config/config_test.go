@@ -138,7 +138,7 @@ cwd = "~/src"
 		t.Fatal(err)
 	}
 	p := cfg.RepoFor("ACME/App")
-	if p == nil || p.HerdrSession() != "default" || p.Cwd != filepath.Join(home, "src") {
+	if p == nil || cfg.DestinationFor("acme/app").Session != DefaultSession || p.Cwd != filepath.Join(home, "src") {
 		t.Fatalf("repo %+v", p)
 	}
 	// Repo rules exist, so the built-in default rules don't apply.
@@ -179,8 +179,8 @@ func TestRepoWithoutSessionUsesDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r := cfg.Repos[0]; r.Session != "" || r.HerdrSession() != DefaultSession {
-		t.Fatalf("session %q, herdr session %q", r.Session, r.HerdrSession())
+	if got := cfg.DestinationFor("a/b").Session; got != DefaultSession {
+		t.Fatalf("session %q, want %q", got, DefaultSession)
 	}
 }
 

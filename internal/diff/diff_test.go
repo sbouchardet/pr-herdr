@@ -84,34 +84,6 @@ func TestDiffActor(t *testing.T) {
 	}
 }
 
-func TestDiscovered(t *testing.T) {
-	ev := Discovered("acme/app#7", snap(func(s *github.Snapshot) { s.Author, s.Title = "alice", "Add thing" }), "is:pr review-requested:@me")
-	want := Event{Kind: "pr.discovered", Key: "acme/app#7", Summary: "New PR acme/app#7 by alice: Add thing", Actor: "alice", Detail: "is:pr review-requested:@me"}
-	if ev != want {
-		t.Fatalf("got %+v\nwant %+v", ev, want)
-	}
-	if !slices.Contains(Kinds, ev.Kind) {
-		t.Error("pr.discovered missing from Kinds")
-	}
-}
-
-func TestEveryKindIsListed(t *testing.T) {
-	for _, k := range reviewKinds {
-		if !slices.Contains(Kinds, k) {
-			t.Errorf("%s missing from Kinds", k)
-		}
-	}
-}
-
-func TestStatusLine(t *testing.T) {
-	if got := StatusLine(snap(func(s *github.Snapshot) { s.ReviewDecision, s.CI = "APPROVED", "SUCCESS" })); got != "PR #7 · approved · CI ✓" {
-		t.Errorf("got %q", got)
-	}
-	if got := StatusLine(snap(func(s *github.Snapshot) { s.State = "MERGED" })); got != "PR #7 · merged" {
-		t.Errorf("got %q", got)
-	}
-}
-
 func TestRenderFillsKnownPlaceholdersAndBlanksUnknown(t *testing.T) {
 	snap := github.Snapshot{Repo: "acme/app", Number: 7, Title: "Fix", URL: "https://github.com/acme/app/pull/7"}
 	vars := Vars(Event{Kind: "ci.failed", Key: "acme/app#7", Actor: "marina"}, snap, "w1:p2")

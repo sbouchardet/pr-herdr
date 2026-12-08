@@ -29,7 +29,7 @@ const (
 	ActionRun    = "run"    // herdr pane run in the linked pane
 )
 
-// DefaultQueries are the GitHub searches used to discover "my" PRs.
+// DefaultQueries are the GitHub searches discover runs when [discover] sets none.
 var DefaultQueries = []string{
 	"is:pr is:open author:@me",
 	"is:pr is:open review-requested:@me",
@@ -63,20 +63,11 @@ type Rule struct {
 	Notifiers  []string   `toml:"notifiers"`   // overrides [notify] notifiers for this rule
 }
 
-// ExplicitKinds are event kinds that no wildcard matches: a rule must name them.
-// pr.discovered can fire for many PRs at once (a search or repo added to the
-// config), so it never reaches a rule by accident.
-var ExplicitKinds = map[string]bool{"pr.discovered": true}
-
-// Matches reports whether the rule applies to an event kind ("*", exact, or
-// "prefix.*"; wildcards skip ExplicitKinds).
+// Matches reports whether the rule applies to an event kind ("*", exact, or "prefix.*").
 func (r Rule) Matches(kind string) bool {
 	for _, p := range r.On {
 		if p == kind {
 			return true
-		}
-		if ExplicitKinds[kind] {
-			continue
 		}
 		if p == "*" || strings.HasSuffix(p, ".*") && strings.HasPrefix(kind, strings.TrimSuffix(p, "*")) {
 			return true
@@ -173,7 +164,6 @@ func (p Repo) Matches(repo string) bool {
 // Config is the effective configuration.
 type Config struct {
 	Interval  time.Duration
-	Discover  bool
 	Queries   []string
 	Notifiers []string
 	Rules     []Rule // global: apply to every PR
@@ -191,7 +181,6 @@ type fileConfig struct {
 		IntervalSeconds *int `toml:"interval_seconds"`
 	} `toml:"poll"`
 	Discover struct {
-		Enabled *bool    `toml:"enabled"`
 		Queries []string `toml:"queries"`
 	} `toml:"discover"`
 	Notify struct {
@@ -234,12 +223,6 @@ func (c *Config) DestinationFor(repo string) Destination {
 	return d
 }
 
-// Follows reports whether PRs of repo are followed: every repo when [[repos]]
-// is empty, otherwise only the repos it lists.
-func (c *Config) Follows(repo string) bool {
-	return len(c.Repos) == 0 || c.RepoFor(repo) != nil
-}
-
 // AllRules returns the global rules and every [[repos]] entry's rules.
 func (c *Config) AllRules() []Rule {
 	out := append([]Rule{}, c.Rules...)
@@ -274,7 +257,6 @@ func Parse(data string) (*Config, error) {
 	}
 	cfg := &Config{
 		Interval:  120 * time.Second,
-		Discover:  true,
 		Queries:   DefaultQueries,
 		Notifiers: DefaultNotifiers,
 		Rules:     DefaultRules,
@@ -282,9 +264,6 @@ func Parse(data string) (*Config, error) {
 	}
 	if p := fc.Poll.IntervalSeconds; p != nil {
 		cfg.Interval = time.Duration(max(30, *p)) * time.Second
-	}
-	if e := fc.Discover.Enabled; e != nil {
-		cfg.Discover = *e
 	}
 	if fc.Discover.Queries != nil {
 		cfg.Queries = fc.Discover.Queries

@@ -213,20 +213,6 @@ func printResult(e *env, res *poller.Result) {
 			fmt.Fprintln(w, line)
 		}
 	}
-	if len(res.Placed) > 0 {
-		fmt.Fprintln(w)
-	}
-	for _, pl := range res.Placed {
-		prefix := "→"
-		if res.DryRun {
-			prefix = "would"
-		}
-		line := fmt.Sprintf("%s %s", prefix, pl.Describe())
-		if pl.Error != "" {
-			line += "  [failed: " + pl.Error + "]"
-		}
-		fmt.Fprintln(w, line)
-	}
 	for _, err := range res.Errors {
 		fmt.Fprintln(w, "error:", err)
 	}

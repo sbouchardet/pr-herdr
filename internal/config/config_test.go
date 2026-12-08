@@ -15,7 +15,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Interval != 120*time.Second || !cfg.Discover || len(cfg.Rules) != len(DefaultRules) {
+	if cfg.Interval != 120*time.Second || len(cfg.Rules) != len(DefaultRules) {
 		t.Fatalf("unexpected defaults %+v", cfg)
 	}
 	if !slices.Equal(cfg.Notifiers, []string{"herdr"}) {
@@ -55,18 +55,6 @@ notifiers = ["other"]
 	}
 	if !slices.Equal(r.Notifiers, []string{"other"}) {
 		t.Errorf("rule notifiers %v", r.Notifiers)
-	}
-}
-
-func TestWildcardsSkipExplicitKinds(t *testing.T) {
-	for _, on := range []string{"*", "pr.*"} {
-		r := Rule{On: []string{on}}
-		if r.Matches("pr.discovered") || !r.Matches("pr.merged") {
-			t.Errorf("%q: pr.discovered must need its own name", on)
-		}
-	}
-	if !(Rule{On: []string{"*", "pr.discovered"}}).Matches("pr.discovered") {
-		t.Error("named pr.discovered not matched")
 	}
 }
 
@@ -153,15 +141,9 @@ cwd = "~/src"
 	if p == nil || p.HerdrSession() != "default" || p.Cwd != filepath.Join(home, "src") {
 		t.Fatalf("repo %+v", p)
 	}
-	if cfg.Follows("other/x") || !cfg.Follows("acme/x") {
-		t.Error("Follows wrong")
-	}
 	// Repo rules exist, so the built-in default rules don't apply.
 	if len(cfg.Rules) != 0 || len(cfg.RulesFor("acme/x")) != 1 || len(cfg.RulesFor("other/x")) != 0 {
 		t.Errorf("rules: global %d, acme %d", len(cfg.Rules), len(cfg.RulesFor("acme/x")))
-	}
-	if noRepos, _ := Parse(""); !noRepos.Follows("any/repo") {
-		t.Error("without repos every repo is followed")
 	}
 }
 
@@ -247,5 +229,12 @@ func TestAgentNeedsWorkspaceAfterDefaults(t *testing.T) {
 	}
 	if _, err := Parse("[defaults]\nagent = \"claude\"\n"); err == nil || !strings.Contains(err.Error(), "agent needs workspace") {
 		t.Errorf("defaults agent without workspace: %v", err)
+	}
+}
+
+func TestDiscoverEnabledIsUnknown(t *testing.T) {
+	_, err := Parse("[discover]\nenabled = true\n")
+	if err == nil || !strings.Contains(err.Error(), "unknown config keys: discover.enabled") {
+		t.Fatalf("got %v", err)
 	}
 }

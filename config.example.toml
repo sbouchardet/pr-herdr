@@ -9,7 +9,6 @@ interval_seconds = 120   # minimum 30
 [discover]
 # GitHub searches that find your PRs. With [[repos]] configured, only PRs
 # of the listed repos are kept.
-enabled = true
 queries = [
   "is:pr is:open author:@me",
   "is:pr is:open review-requested:@me",

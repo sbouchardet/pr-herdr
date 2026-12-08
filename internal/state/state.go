@@ -1,6 +1,6 @@
 // Package state persists which PRs are tracked, their pane, and their last snapshot.
 //
-// Written by both the daemon and one-shot CLI commands (track/untrack), so every
+// Written by both the daemon and one-shot commands (track, untrack, discover), so every
 // read-modify-write goes through Update, which holds an flock.
 package state
 
@@ -24,27 +24,18 @@ const (
 
 // Entry is one tracked PR.
 type Entry struct {
-	PaneID    string           `json:"pane_id"` // "" = not linked to a pane (notify only)
+	PaneID    string           `json:"pane_id"` // "" = none: the next cycle untracks the PR
 	Source    string           `json:"source"`
 	Snapshot  *github.Snapshot `json:"snapshot"`
 	PaneTitle string           `json:"pane_title,omitempty"` // last title pushed to the pane
 	Session   string           `json:"session,omitempty"`    // herdr session of the pane; "" = the daemon's
 	Workspace string           `json:"workspace,omitempty"`  // label of the pane's workspace; "" = unknown
-	// Placed: the PR's pane question is settled (pr-herdr opened a tab for it, or
-	// it was tracked by hand), so no tab is opened for it automatically again.
-	Placed bool `json:"placed,omitempty"`
-	// Discovered: a pr.discovered event is pending for the PR, which this
-	// [discover] search brought in. Cleared once the event is delivered.
-	Discovered string `json:"discovered,omitempty"`
 }
 
 // State is the content of state.json.
 type State struct {
 	Version int               `json:"version"`
 	PRs     map[string]*Entry `json:"prs"` // key: owner/repo#N
-	// Baselined: a cycle has run. The first one only records what the searches
-	// find, so starting pr-herdr doesn't emit pr.discovered for every PR.
-	Baselined bool `json:"baselined,omitempty"`
 }
 
 // Store is state.json inside a directory.

@@ -173,12 +173,11 @@ Verified against a live herdr:
 - `agent start` and `agent prompt` (the agent answered);
 - the herdr CLI honors `HERDR_SOCKET_PATH`;
 - the plugin, linked: `[[startup]]` starts the daemon, actions run through
-  `bin/launch` and receive `HERDR_PANE_ID`.
+  `bin/launch` and receive `HERDR_PANE_ID`;
+- a plugin `popup` pane, opened with `plugin pane open`.
 
 herdr rejects agent names outside `^[a-z][a-z0-9_-]{0,31}$` (`agentName`). The
 JSON shapes of these commands come from `herdr api schema --json`.
-
-- a plugin `popup` pane, opened with `plugin pane open` (the discover spike).
 
 Not verified yet:
 - whether a `notification show` is visible (it returns success);

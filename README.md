@@ -109,10 +109,6 @@ herdr starts the daemon (to start it by hand: `pr-herdr daemon start`).
 
 ### Discover
 
-<p align="center">
-  <img src="docs/images/discover.gif" alt="The discover screen: open PRs grouped by the search that found them, one already tracked; four are checked, confirmed, and each gets a new tab with claude started in it" width="100%">
-</p>
-
 `discover` lists the open PRs your `[discover]` searches find, grouped by the
 first search that found each one, and tracks the ones you check. Each row shows
 the PR's CI and review status, and where tracking would open it
@@ -237,23 +233,6 @@ start_prompt = "{actor} opened {repo}#{number} ({url}). Review it."
   PRs are untracked after their event, and keep their pane.
 - pr-herdr doesn't create worktrees or check out branches. Say in your prompts
   how the agent should get the PR's code.
-
-### Upgrading from 0.1
-
-Tracking is now your choice: the daemon no longer tracks what the searches
-find. In an older `config.toml`:
-
-- remove `enabled` from `[discover]`: config parsing is strict, so it's now an
-  error that stops the daemon, `track` and `discover`;
-- remove `only_linked` from `[[rules]]`, for the same reason: every tracked PR
-  has a pane, so the key no longer has anything to skip;
-- replace a rule on `pr.discovered`, which no longer fires, with a
-  `start_prompt` in `[defaults]` or the repo's `[[repos]]` entry;
-- give `[defaults]` (or each `[[repos]]` entry) a `workspace`, or discover
-  can't open tabs.
-
-PRs an older version tracked without a pane are untracked on the daemon's
-first cycle: pick them again in `pr-herdr discover`.
 
 Daemon logs are in `~/.local/state/pr-herdr/daemon.log` (`pr-herdr daemon
 status` shows the path).

@@ -60,7 +60,7 @@ reads GitHub with `gh auth token`.
 Run:
 
 ```sh
-gh api repos/sbouchardet/pr-herdr/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+curl -fsSL https://raw.githubusercontent.com/sbouchardet/pr-herdr/main/install.sh | sh
 ```
 
 That's it: the `pr-herdr` binary is now in `~/.local/bin`.
@@ -69,8 +69,8 @@ That's it: the `pr-herdr` binary is now in `~/.local/bin`.
 <summary>Options, updating and uninstalling</summary>
 
 `install.sh` downloads the latest release for your system (Linux or macOS,
-amd64 or arm64) and checks its SHA-256. While the repository is private, it
-downloads through the GitHub CLI.
+amd64 or arm64) and checks its SHA-256. It downloads through the GitHub CLI
+when it's logged in, otherwise with curl.
 
 Options, as environment variables (put them before `sh`):
 
@@ -236,3 +236,7 @@ start_prompt = "{actor} opened {repo}#{number} ({url}). Review it."
 
 Daemon logs are in `~/.local/state/pr-herdr/daemon.log` (`pr-herdr daemon
 status` shows the path).
+
+## License
+
+[MIT](LICENSE)

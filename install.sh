@@ -5,8 +5,7 @@
 #   VERSION=v0.1.0 INSTALL_DIR=/usr/local/bin sh install.sh
 #   UNINSTALL=1 sh install.sh                      remove pr-herdr completely
 #
-# Downloads with the GitHub CLI when it's logged in (needed while the repo is
-# private), otherwise with curl.
+# Downloads with the GitHub CLI when it's logged in, otherwise with curl.
 set -eu
 
 REPO="sbouchardet/pr-herdr"
@@ -46,7 +45,7 @@ download() {
   base="https://github.com/$REPO/releases/latest/download"
   [ "$VERSION" = latest ] || base="https://github.com/$REPO/releases/download/$VERSION"
   if ! curl -fsSL -o "$2/$1" "$base/$1" || ! curl -fsSL -o "$2/checksums.txt" "$base/checksums.txt"; then
-    fail "download of $VERSION failed (the repo is private: log in with \`gh auth login\` and retry)"
+    fail "download of $VERSION failed"
   fi
 }
 

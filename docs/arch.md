@@ -202,9 +202,12 @@ choice). `[[startup]]` runs `daemon start` on every herdr server start.
   (`.goreleaser.yaml`). Asset names carry **no version**
   (`pr-herdr_<os>_<arch>.tar.gz`, plus `checksums.txt`), so
   `releases/latest/download/<asset>` is a stable URL for `install.sh`.
+- The tag must match `version` in `herdr-plugin.toml` (`v` + version), or the
+  release fails before building: herdr's plugin marketplace shows that version.
+  Bump the manifest in the PR that prepares the release.
 - `install.sh` (POSIX sh, shellcheck-clean) takes only `VERSION`, `INSTALL_DIR`
-  and `UNINSTALL=1`. It downloads with `gh` when it's logged in (needed while the
-  repo is private), else with curl, and verifies the checksum.
+  and `UNINSTALL=1`. It downloads with `gh` when it's logged in, else with curl,
+  and verifies the checksum.
 - Uninstall removes **everything** pr-herdr leaves: it stops the daemon,
   unregisters the plugin, and deletes the binary, the state dir, herdr's plugin
   state dir and the config dir. Update it whenever pr-herdr writes somewhere new.

@@ -1,7 +1,7 @@
 id = "pr-herdr"
 name = "PR Herdr"
 description = "Watches your GitHub PRs and notifies or prompts the herdr pane tracking each one."
-version = "0.1.0"
+version = "0.2.0"
 min_herdr_version = "0.9.5" # the oldest herdr pr-herdr was tested with
 # The daemon detaches with setsid, so Unix only.
 platforms = ["linux", "macos"]

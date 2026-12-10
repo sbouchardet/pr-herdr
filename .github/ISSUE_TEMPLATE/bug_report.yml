@@ -1,0 +1,60 @@
+name: Bug report
+description: Something in pr-herdr doesn't work as it should.
+title: "fix: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Title: a short summary, after the `fix:` prefix (add a scope if you know it, e.g. `fix(track): ...`).
+        Before posting, remove tokens, private repo names and paths you don't want public.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What happened, and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran and what you did in herdr, in order.
+      placeholder: |
+        1. pr-herdr track https://github.com/owner/repo/pull/123
+        2. ...
+    validations:
+      required: true
+
+  - type: input
+    id: pr-herdr-version
+    attributes:
+      label: pr-herdr version
+      description: Output of `pr-herdr version`.
+    validations:
+      required: true
+
+  - type: input
+    id: herdr-version
+    attributes:
+      label: herdr version
+      description: Output of `herdr --version`.
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      placeholder: e.g. Ubuntu 24.04 x86_64, macOS 15 arm64
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Relevant lines from `daemon.log` or `track.log`, in the state dir
+        (`~/.local/state/pr-herdr/` by default; `pr-herdr daemon status` shows the path).
+      render: text

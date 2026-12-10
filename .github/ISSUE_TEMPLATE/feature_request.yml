@@ -1,0 +1,41 @@
+name: Feature request
+description: A problem pr-herdr could solve, or solve better.
+title: "feat: "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Title: a short summary, after the `feat:` prefix (add a scope if you know it, e.g. `feat(discover): ...`).
+        Start from the problem: a clear problem is easier to solve well than a ready-made solution.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you're trying to do, and what gets in the way today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: how
+    attributes:
+      label: How it could be solved
+      description: The behavior you'd like. Commands, config or screens help.
+
+  - type: textarea
+    id: example
+    attributes:
+      label: Example
+      description: |
+        The feature at work, as you picture it: the commands you'd run and their output,
+        the config you'd write, or a sketch or screenshot of what herdr would show.
+      placeholder: |
+        $ pr-herdr track https://github.com/owner/repo/pull/123 --some-flag
+        linked owner/repo#123 to this pane ...
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Workarounds you use today, or other approaches you considered.

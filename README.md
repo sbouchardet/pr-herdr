@@ -5,42 +5,54 @@
 # pr-herdr
 
 **Stop babysitting your pull requests. pr-herdr watches them and hands every
-review, comment and CI failure to the agent working on the PR.**
+review, conflict and CI failure to the agent working on the PR.**
 
-pr-herdr tracks the pull requests you care about, the ones you opened and the
-ones others want you to review, and lets you configure how agents react to
-them. A review, a comment or a failing CI run becomes a notification, or a
-prompt to the agent in the PR's [herdr](https://herdr.dev) pane, so each round
-of feedback is picked up right away instead of whenever someone next checks
-GitHub. Faster iterations, without watching the PR page.
+pr-herdr is a [herdr](https://herdr.dev) plugin. Link a pull request to a
+herdr pane, and it watches the PR on GitHub and reacts to each event with the
+prompt you set for it, so the agent in that pane picks up feedback as soon as
+it lands.
 
 <p align="center">
   <img src="docs/images/demo.gif" alt="A herdr workspace: pr-herdr track links a PR to the pane, names its tab, and the agent starts and gets the start prompt while the pane title shows the PR status; a changes-requested review arrives and the pane's agent gets a prompt to address it; the discover popup tracks two more PRs, each opening a tab whose agent gets its start prompt; pr-herdr untrack marks the first pane untracked" width="100%">
 </p>
 
-## How it works
+## What it does
 
-- A background daemon (started by herdr's `[[startup]]` hook) polls GitHub
-  periodically.
-- You choose which PRs are tracked, and every tracked PR has a herdr pane:
-  - **Discover**: `pr-herdr discover` opens a herdr popup with the PRs your
-    GitHub searches find (by default, open PRs you authored and PRs awaiting
-    your review). Check the ones to track: each gets a new tab, set by
-    `[defaults]` and `[[repos]]`, optionally with an agent started in it and a
-    `start_prompt` sent to it.
-  - **Track by hand**: `pr-herdr track <url>` inside a herdr pane links the
-    PR to that pane, names the tab after the PR (when the tab has other panes,
-    the pane gets the PR's name and the tab lists its panes' PRs, separated by
-    commas), and starts the agent and sends `start_prompt` like
-    discover does. In the pane `track` runs in, the agent starts once the
-    command exits and the shell is free (errors: `track.log` in the state
-    dir, and a herdr notification). In a pane that already tracks another PR, the PR gets a new
-    tab instead, as in discover.
-- A tracked PR shows its status as its pane's title, and its events can send a
-  prompt to the pane's agent. Untracking a PR leaves its pane open, titled
-  `⊘ untracked`.
-- Rules in `config.toml` decide what to do for each event: notify, prompt the
-  agent, or run a command in the pane.
+**Track a PR.** Run `pr-herdr track <url>` in a pane, or pick PRs in the
+`discover` popup, which lists the PRs you opened and the ones waiting for your
+review. The PR gets its own tab, named after it. pr-herdr starts your agent
+there and sends it a first prompt (`start_prompt`). The pane's title shows the
+PR's status.
+
+**Wait for events.** A background daemon polls GitHub and notices when
+something happens on a tracked PR:
+
+| | Events |
+|---|---|
+| Reviews | `review.requested` `review.approved` `review.changes_requested` `review.commented` `review.dismissed` |
+| Comments | `comment.added` |
+| CI | `ci.failed` `ci.passed` |
+| Branch | `pr.conflict` `pr.pushed` |
+| Lifecycle | `pr.merged` `pr.closed` `pr.reopened` |
+
+**React with a prompt per event.** Rules in `config.toml` map events to an
+action: send a prompt to the PR's agent, show a notification, or run a
+command in the pane. Each prompt is a template, filled in with the PR's
+details:
+
+```toml
+[[rules]]
+on = ["pr.conflict"]
+action = "prompt"
+template = "{repo}#{number} ({url}) has merge conflicts. Rebase it on its base branch and resolve them."
+```
+
+With no rules set, requested changes and failed CI prompt the agent, and
+every other event is a notification.
+
+**Untrack it.** `pr-herdr untrack` (or the *stop tracking* action in herdr)
+stops watching the PR. Its pane stays open, titled `⊘ untracked`. A PR is
+also untracked when you close its pane, or after it's merged or closed.
 
 ## Install
 
@@ -151,6 +163,17 @@ tab can't open (no workspace configured, say) isn't tracked and shows `✗`; a P
 whose agent fails to start or whose prompt fails to send stays tracked, and the
 screen shows the error as a warning. `ctrl+c` while tracking closes after the
 current PR.
+
+### Tracking details
+
+- `track` names the tab after the PR when the pane is alone in its tab. When
+  the tab has other panes, the pane gets the PR's name and the tab lists its
+  panes' PRs, separated by commas.
+- In the pane `track` runs in, the agent starts once the command exits and the
+  shell is free. Errors go to `track.log` in the state dir, and to a herdr
+  notification.
+- `track` in a pane that already tracks another PR opens the PR in a new tab
+  instead, as discover does.
 
 ### Commands
 

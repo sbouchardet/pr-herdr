@@ -72,7 +72,7 @@ func TestUntrackKeepsPaneTitle(t *testing.T) {
 	if err := run(e, "untrack", "acme/app#7"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"title | w1:p1 | ⊘ untracked · PR #7"}
+	want := []string{"title | w1:p1 | ⊘ untracked · PR #7 | pr= pr_status="}
 	if got := e.herdr.(*herdrtest.Fake).Recorded(); !slices.Equal(got, want) {
 		t.Fatalf("herdr calls %q", got)
 	}

@@ -2,6 +2,7 @@ package poller
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -20,10 +21,14 @@ import (
 )
 
 type fakeGH struct {
-	prs map[string]*github.Snapshot
+	prs  map[string]*github.Snapshot
+	fail map[string]bool
 }
 
 func (f *fakeGH) FetchPR(_ context.Context, k string) (*github.Snapshot, error) {
+	if f.fail[k] {
+		return nil, errors.New("github: timeout")
+	}
 	return f.prs[k], nil
 }
 
@@ -76,7 +81,7 @@ func TestLinkedPRPromptsOnChangesRequested(t *testing.T) {
 	if res, err := p.Cycle(ctx, false); err != nil || len(res.Events) != 0 {
 		t.Fatalf("baseline cycle: %v %+v", err, res)
 	}
-	if !slices.Contains(h.Recorded(), "title | w1:p1 | PR #7 · CI …") {
+	if !slices.Contains(h.Recorded(), "title | w1:p1 | PR #7 · CI … | pr=acme/app#7 pr_status=CI …") {
 		t.Fatalf("pane title not set: %v", h.Recorded())
 	}
 
@@ -276,7 +281,37 @@ func TestTitleOfAPRUntrackedMidCycleIsNotPushed(t *testing.T) {
 		{key: "acme/app#8", pane: "w1:p8", text: "PR #8 · CI ✓"},
 		{key: "acme/app#9", pane: "w1:p9", text: "PR #9 · merged", dropped: true},
 	})
-	want := []string{"title | w1:p8 | PR #8 · CI ✓", "title | w1:p9 | PR #9 · merged"}
+	want := []string{"title | w1:p8 | PR #8 · CI ✓ | ", "title | w1:p9 | PR #9 · merged | "}
+	if got := h.Recorded(); !slices.Equal(got, want) {
+		t.Fatalf("calls %q", got)
+	}
+}
+
+func TestRefreshAllReportsEveryPaneEvenWhenItsFetchFails(t *testing.T) {
+	p, gh, h := setup(t)
+	pr8 := snap(func(s *github.Snapshot) { s.Number = 8; s.CI = "SUCCESS" })
+	pr9 := snap(func(s *github.Snapshot) { s.Number = 9 })
+	_ = p.Store.Update(func(st *state.State) error {
+		st.PRs["acme/app#8"] = &state.Entry{PaneID: "w1:p8", Snapshot: pr8, PaneTitle: "PR #8 · CI ✓"}
+		st.PRs["acme/app#9"] = &state.Entry{PaneID: "w1:p9", Session: "work", Snapshot: pr9, PaneTitle: "PR #9 · CI …"}
+		return nil
+	})
+	gh.prs["acme/app#8"] = pr8
+	gh.fail = map[string]bool{"acme/app#9": true}
+	if _, err := p.Cycle(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls(h, "title"); got != 0 {
+		t.Fatalf("an unchanged cycle reported %d panes: %q", got, h.Recorded())
+	}
+	p.RefreshAll = true
+	if _, err := p.Cycle(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"title | w1:p8 | PR #8 · CI ✓ | pr=acme/app#8 pr_status=CI ✓",
+		"title@work | w1:p9 | PR #9 · CI … | pr=acme/app#9 pr_status=CI …",
+	}
 	if got := h.Recorded(); !slices.Equal(got, want) {
 		t.Fatalf("calls %q", got)
 	}

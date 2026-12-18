@@ -1,6 +1,7 @@
 package diff
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
@@ -93,5 +94,29 @@ func TestRenderFillsKnownPlaceholdersAndBlanksUnknown(t *testing.T) {
 	}
 	if got := Render("", "fallback", vars); got != "fallback" {
 		t.Fatalf("empty template: got %q", got)
+	}
+}
+
+func TestStatusLineAndPaneTokens(t *testing.T) {
+	cases := []struct {
+		snap       github.Snapshot
+		line, stat string
+	}{
+		{github.Snapshot{Repo: "acme/app", Number: 7, State: "OPEN"}, "PR #7", ""},
+		{github.Snapshot{Repo: "acme/app", Number: 7, State: "OPEN", Draft: true, ReviewDecision: "CHANGES_REQUESTED", CI: "FAILURE", Mergeable: "CONFLICTING"},
+			"PR #7 · draft · changes requested · CI ✗ · conflict", "draft · changes requested · CI ✗ · conflict"},
+		{github.Snapshot{Repo: "acme/app", Number: 7, State: "MERGED", CI: "SUCCESS"}, "PR #7 · merged", "merged"},
+	}
+	for _, c := range cases {
+		if got := StatusLine(c.snap); got != c.line {
+			t.Errorf("StatusLine = %q, want %q", got, c.line)
+		}
+		want := map[string]string{"pr": "acme/app#7", "pr_status": c.stat}
+		if got := PaneTokens(c.snap); !maps.Equal(got, want) {
+			t.Errorf("PaneTokens = %q, want %q", got, want)
+		}
+	}
+	if got := UntrackedTokens(); !maps.Equal(got, map[string]string{"pr": "", "pr_status": ""}) {
+		t.Errorf("UntrackedTokens = %q", got)
 	}
 }

@@ -20,9 +20,11 @@ it lands.
 
 **Track a PR.** Run `pr-herdr track <url>` in a pane, or pick PRs in the
 `discover` popup, which lists the PRs you opened and the ones waiting for your
-review. The PR gets its own tab, named after it. pr-herdr starts your agent
-there and sends it a first prompt (`start_prompt`). The pane's title shows the
-PR's status.
+review. A PR picked in discover gets its own tab, named after it; `track` links
+the pane you're in and renames nothing. pr-herdr starts your agent there and
+sends it a first prompt (`start_prompt`). The pane's title shows the PR's
+status, and herdr's sidebar can show which PR each pane tracks
+([Sidebar](#sidebar)).
 
 **Wait for events.** A background daemon polls GitHub and notices when
 something happens on a tracked PR:
@@ -166,21 +168,41 @@ current PR.
 
 ### Tracking details
 
-- `track` names the tab after the PR when the pane is alone in its tab. When
-  the tab has other panes, the pane gets the PR's name and the tab lists its
-  panes' PRs, separated by commas.
+- `track` renames neither the tab nor the pane. The PR shows in the pane's
+  title and in its metadata tokens ([Sidebar](#sidebar)).
 - In the pane `track` runs in, the agent starts once the command exits and the
   shell is free. Errors go to `track.log` in the state dir, and to a herdr
   notification.
 - `track` in a pane that already tracks another PR opens the PR in a new tab
   instead, as discover does.
 
+### Sidebar
+
+The pane of a tracked PR reports two metadata tokens to herdr: `pr`, its key
+(`acme/app#7`), and `pr_status`, its status without the number (`approved · CI ✓`,
+empty when there's nothing to report). An untracked pane clears them. Show them
+in the expanded sidebar from herdr's own `config.toml`, for example:
+
+```toml
+[ui.sidebar.agents]
+rows = [
+  ["state_icon", "workspace", "$pr"],
+  ["agent", { token = "$pr_status", rules = [
+      { contains = "changes requested", fg = "#f55", bold = true },
+      { contains = "approved", fg = "#98c379" },
+  ] }],
+]
+```
+
+herdr forgets tokens when its server restarts; the daemon, which starts with
+herdr, reports every tracked pane again on its first cycle.
+
 ### Commands
 
 | Command | What it does | Without the daemon |
 |---|---|---|
 | `pr-herdr discover` | Opens the discover popup in herdr: the open PRs the `[discover]` searches find, the tracked ones marked `[✓]` with their pane. Tracks the PRs you check, each in a new tab; `ctrl+c` while tracking closes after the current PR. `--ui` draws it in the current terminal. | works |
-| `pr-herdr track <pr>` | Tracks an open PR (`https://github.com/acme/app/pull/7` or `acme/app#7`) and links it to the current pane. Names the tab after the PR; when the tab has other panes, names the pane after the PR and the tab after its panes' PRs (`acme/app#3, acme/app#7`); starts the repo's `agent` in the pane unless one runs there already, and sends `start_prompt`. In a pane that already tracks another PR, opens a new tab for it, as discover does. Refuses merged or closed PRs. | fails |
+| `pr-herdr track <pr>` | Tracks an open PR (`https://github.com/acme/app/pull/7` or `acme/app#7`) and links it to the current pane. Reports the PR on the pane (title and [tokens](#sidebar)) and renames neither tab nor pane; starts the repo's `agent` in the pane unless one runs there already, and sends `start_prompt`. In a pane that already tracks another PR, opens a new tab for it, as discover does. Refuses merged or closed PRs. | fails |
 | `pr-herdr track <pr> --pane w1:p2` | Same, linked to another pane. | fails |
 | `pr-herdr untrack <pr>` | Stops tracking a PR. Its pane stays open, titled `⊘ untracked`. | works |
 | `pr-herdr untrack --pane w1:p2` | Stops tracking every PR of a pane (default: the current one). | works |

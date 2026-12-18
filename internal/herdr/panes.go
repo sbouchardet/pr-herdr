@@ -15,25 +15,15 @@ func (p Panes) OpenTab(ctx context.Context, session, workspace, label, cwd strin
 	return p.Client.In(session).OpenTab(ctx, workspace, label, cwd)
 }
 
-// SetTitle implements tracking.Panes.
-func (p Panes) SetTitle(ctx context.Context, session, paneID, title string) error {
-	return p.Client.In(session).SetPaneTitle(ctx, paneID, title)
+// ReportMetadata implements tracking.Panes.
+func (p Panes) ReportMetadata(ctx context.Context, session, paneID, title string, tokens map[string]string) error {
+	return p.Client.In(session).ReportMetadata(ctx, paneID, title, tokens)
 }
 
 // DescribePane implements tracking.Panes.
 func (p Panes) DescribePane(ctx context.Context, session, paneID string) (tracking.PaneInfo, error) {
 	info, err := p.Client.In(session).DescribePane(ctx, paneID)
-	return tracking.PaneInfo{Workspace: info.Workspace, Agent: info.Agent, TabPanes: info.TabPanes}, err
-}
-
-// LabelPane implements tracking.Panes.
-func (p Panes) LabelPane(ctx context.Context, session, paneID, label string) error {
-	return p.Client.In(session).LabelPane(ctx, paneID, label)
-}
-
-// LabelTab implements tracking.Panes.
-func (p Panes) LabelTab(ctx context.Context, session, paneID, label string) error {
-	return p.Client.In(session).LabelTab(ctx, paneID, label)
+	return tracking.PaneInfo{Workspace: info.Workspace, Agent: info.Agent}, err
 }
 
 // StartAgent implements tracking.Panes.

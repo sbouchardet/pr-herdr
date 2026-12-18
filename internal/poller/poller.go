@@ -41,6 +41,10 @@ type Poller struct {
 	Exec  *rules.Executor
 	Store state.Store
 	Log   *slog.Logger
+	// RefreshAll makes the cycle report every tracked pane's title and
+	// tokens, not only the changed ones: herdr forgets tokens when its server
+	// restarts, and the daemon starts with it.
+	RefreshAll bool
 }
 
 type delivery struct {
@@ -52,6 +56,7 @@ type delivery struct {
 
 type title struct {
 	key, session, pane, text string
+	tokens                   map[string]string
 	dropped                  bool
 }
 
@@ -134,14 +139,21 @@ func (p *Poller) apply(st *state.State, snapshots map[string]*github.Snapshot) (
 			deliveries = append(deliveries, delivery{ev, *snap, entry.PaneID, entry.Session})
 		}
 		if entry.PaneID != "" {
-			if line := diff.StatusLine(*snap); line != entry.PaneTitle {
-				titles = append(titles, title{key, entry.Session, entry.PaneID, line, snap.State != "OPEN"})
+			if line := diff.StatusLine(*snap); line != entry.PaneTitle || p.RefreshAll {
+				titles = append(titles, title{key, entry.Session, entry.PaneID, line, diff.PaneTokens(*snap), snap.State != "OPEN"})
 				entry.PaneTitle = line
 			}
 		}
 		entry.Snapshot = snap
 		if snap.State != "OPEN" {
 			delete(st.PRs, key)
+		}
+	}
+	if p.RefreshAll { // PRs whose fetch failed keep their last snapshot
+		for _, key := range sortedKeys(st.PRs) {
+			if e := st.PRs[key]; snapshots[key] == nil && e.PaneID != "" && e.Snapshot != nil {
+				titles = append(titles, title{key, e.Session, e.PaneID, diff.StatusLine(*e.Snapshot), diff.PaneTokens(*e.Snapshot), false})
+			}
 		}
 	}
 	return deliveries, titles
@@ -153,15 +165,15 @@ func (p *Poller) pushTitles(ctx context.Context, titles []title) {
 	}
 	st, err := p.Store.Read()
 	if err != nil {
-		p.Log.Warn("read state before setting pane titles", "err", err)
+		p.Log.Warn("read state before reporting pane metadata", "err", err)
 		return
 	}
 	for _, t := range titles {
 		if e, ok := st.PRs[t.key]; !t.dropped && (!ok || e.PaneID != t.pane || e.Session != t.session) {
 			continue
 		}
-		if err := p.Herdr.In(t.session).SetPaneTitle(ctx, t.pane, t.text); err != nil {
-			p.Log.Warn("set pane title", "session", t.session, "pane", t.pane, "err", err)
+		if err := p.Herdr.In(t.session).ReportMetadata(ctx, t.pane, t.text, t.tokens); err != nil {
+			p.Log.Warn("report pane metadata", "session", t.session, "pane", t.pane, "err", err)
 		}
 	}
 }

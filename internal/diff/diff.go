@@ -115,11 +115,18 @@ func Diff(key string, old *github.Snapshot, new github.Snapshot) []Event {
 
 // StatusLine is the short PR status shown as the pane title, e.g. "PR #12 · approved · CI ✓".
 func StatusLine(s github.Snapshot) string {
-	parts := []string{fmt.Sprintf("PR #%d", s.Number)}
+	return strings.Join(append([]string{fmt.Sprintf("PR #%d", s.Number)}, statusParts(s)...), " · ")
+}
+
+// Status is StatusLine without the PR number, e.g. "approved · CI ✓"; "" for
+// an open PR with nothing to report.
+func Status(s github.Snapshot) string { return strings.Join(statusParts(s), " · ") }
+
+func statusParts(s github.Snapshot) []string {
 	if s.State != "OPEN" {
-		parts = append(parts, strings.ToLower(s.State))
-		return strings.Join(parts, " · ")
+		return []string{strings.ToLower(s.State)}
 	}
+	var parts []string
 	if s.Draft {
 		parts = append(parts, "draft")
 	}
@@ -138,7 +145,24 @@ func StatusLine(s github.Snapshot) string {
 	if s.Mergeable == "CONFLICTING" {
 		parts = append(parts, "conflict")
 	}
-	return strings.Join(parts, " · ")
+	return parts
+}
+
+// Pane metadata tokens, shown by herdr sidebar rows as $pr and $pr_status.
+const (
+	TokenPR       = "pr"
+	TokenPRStatus = "pr_status"
+)
+
+// PaneTokens are the metadata tokens the pane of a PR reports: its key and its
+// Status (an empty Status clears the token).
+func PaneTokens(s github.Snapshot) map[string]string {
+	return map[string]string{TokenPR: s.Ref(), TokenPRStatus: Status(s)}
+}
+
+// UntrackedTokens clear PaneTokens from a pane whose PR is no longer tracked.
+func UntrackedTokens() map[string]string {
+	return map[string]string{TokenPR: "", TokenPRStatus: ""}
 }
 
 // Vars are the template placeholders.

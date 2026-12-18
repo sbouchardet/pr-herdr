@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -121,16 +123,27 @@ func (s session) RunInPane(_ context.Context, pane, cmd string) error {
 	return nil
 }
 
-// SetPaneTitle implements herdr.Client.
-func (f *Fake) SetPaneTitle(_ context.Context, pane, title string) error {
-	f.record("", "title", pane, title)
+// ReportMetadata implements herdr.Client. It records the title, then the
+// tokens sorted by name, e.g. "title | w1:p1 | PR #7 | pr=acme/app#7 pr_status=".
+func (f *Fake) ReportMetadata(_ context.Context, pane, title string, tokens map[string]string) error {
+	f.record("", "title", pane, title, FormatTokens(tokens))
 	return nil
 }
 
-// SetPaneTitle implements herdr.Client.
-func (s session) SetPaneTitle(_ context.Context, pane, title string) error {
-	s.record(s.name, "title", pane, title)
+// ReportMetadata implements herdr.Client.
+func (s session) ReportMetadata(_ context.Context, pane, title string, tokens map[string]string) error {
+	s.record(s.name, "title", pane, title, FormatTokens(tokens))
 	return nil
+}
+
+// FormatTokens is how the Fake records metadata tokens: "name=value" sorted by
+// name and separated by spaces; an empty value clears the token.
+func FormatTokens(tokens map[string]string) string {
+	parts := make([]string, 0, len(tokens))
+	for _, name := range slices.Sorted(maps.Keys(tokens)) {
+		parts = append(parts, name+"="+tokens[name])
+	}
+	return strings.Join(parts, " ")
 }
 
 // OpenTab implements herdr.Client. Panes are named "t1:p1", "t2:p1", …
@@ -157,30 +170,6 @@ func (f *Fake) open(sess, workspace, label, cwd string) (string, error) {
 // DescribePane implements herdr.Client.
 func (f *Fake) DescribePane(_ context.Context, pane string) (herdr.PaneInfo, error) {
 	return f.PaneInfos[pane], nil
-}
-
-// LabelPane implements herdr.Client.
-func (f *Fake) LabelPane(_ context.Context, pane, label string) error {
-	f.record("", "label", pane, label)
-	return nil
-}
-
-// LabelPane implements herdr.Client.
-func (s session) LabelPane(_ context.Context, pane, label string) error {
-	s.record(s.name, "label", pane, label)
-	return nil
-}
-
-// LabelTab implements herdr.Client.
-func (f *Fake) LabelTab(_ context.Context, pane, label string) error {
-	f.record("", "tablabel", pane, label)
-	return nil
-}
-
-// LabelTab implements herdr.Client.
-func (s session) LabelTab(_ context.Context, pane, label string) error {
-	s.record(s.name, "tablabel", pane, label)
-	return nil
 }
 
 // StartAgent implements herdr.Client.

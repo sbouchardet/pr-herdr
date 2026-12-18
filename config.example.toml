@@ -2,6 +2,8 @@
 # GitHub auth comes from the GitHub CLI (`gh auth token`). To override it, set
 # GITHUB_TOKEN in the environment or in .env in this same directory.
 # The daemon re-reads this file every cycle: no restart needed after editing.
+# Each tracked PR's pane reports the metadata tokens `pr` and `pr_status`: show
+# them in herdr's sidebar from herdr's own config (see "Sidebar" in the README).
 
 [poll]
 interval_seconds = 120   # minimum 30

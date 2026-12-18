@@ -34,10 +34,11 @@ func trackCmd(e *env) *cobra.Command {
 		Use:   "track <pr>",
 		Short: "Track a PR and link it to a pane (default: the current pane)",
 		Long: "Track a PR (URL or owner/repo#N) in a pane: its events can prompt the pane's agent\n" +
-			"and its status shows as the pane title. The tab is named after the PR; when the tab\n" +
-			"has other panes, the pane is, and the tab lists their PRs. The repo's agent starts\n" +
-			"unless one runs in the pane, and start_prompt is sent to it. In a pane that already\n" +
-			"tracks another PR, the PR gets a new tab instead, as in discover.\n" +
+			"and its status shows as the pane title. Tab and pane names are left alone: the pane\n" +
+			"reports the PR as the metadata tokens pr and pr_status, for herdr's sidebar rows.\n" +
+			"The repo's agent starts unless one runs in the pane, and start_prompt is sent to\n" +
+			"it. In a pane that already tracks another PR, the PR gets a new tab instead, as in\n" +
+			"discover.\n" +
 			"Requires the daemon to be running.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -411,6 +412,7 @@ func serveCmd(e *env) *cobra.Command {
 			if cfg, err := config.Load(ctx); err == nil { // so status is right before the first cycle
 				interval = cfg.Interval
 			}
+			refreshed := false // the first cycle reports every pane's metadata
 			err := daemon.Serve(ctx, daemon.Options{
 				Paths:    e.paths,
 				Log:      log,
@@ -422,7 +424,12 @@ func serveCmd(e *env) *cobra.Command {
 						return nil, err
 					}
 					interval = p.Cfg.Interval
-					return p.Cycle(ctx, false)
+					p.RefreshAll = !refreshed
+					res, err := p.Cycle(ctx, false)
+					if err == nil {
+						refreshed = true
+					}
+					return res, err
 				},
 			})
 			if errors.Is(err, daemon.ErrAlreadyRunning) {

@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/sbouchardet/pr-herdr/internal/config"
+	"github.com/sbouchardet/pr-herdr/internal/diff"
 	"github.com/sbouchardet/pr-herdr/internal/github"
 	"github.com/sbouchardet/pr-herdr/internal/state"
 )
@@ -86,7 +89,6 @@ type fakePanes struct {
 	onOpen       func()
 	infos        map[string]PaneInfo
 	failDescribe bool
-	failLabel    bool
 	failAgent    bool
 	failPrompt   bool
 }
@@ -98,21 +100,20 @@ func (p *fakePanes) DescribePane(_ context.Context, _, pane string) (PaneInfo, e
 	return p.infos[pane], nil
 }
 
-func (p *fakePanes) LabelPane(_ context.Context, session, pane, label string) error {
-	p.record("label", session, pane, label)
-	if p.failLabel {
-		return errors.New("pane_not_found")
+// formatTokens records tokens as "name=value" sorted by name; "name=" clears one.
+func formatTokens(tokens map[string]string) string {
+	parts := make([]string, 0, len(tokens))
+	for _, name := range slices.Sorted(maps.Keys(tokens)) {
+		parts = append(parts, name+"="+tokens[name])
 	}
-	return nil
+	return strings.Join(parts, " ")
 }
 
-func (p *fakePanes) LabelTab(_ context.Context, session, pane, label string) error {
-	p.record("tablabel", session, pane, label)
-	if p.failLabel {
-		return errors.New("pane_not_found")
-	}
-	return nil
-}
+// tokensOf is how fakePanes records the tokens of pr's pane.
+func tokensOf(pr *github.Snapshot) string { return " | " + formatTokens(diff.PaneTokens(*pr)) }
+
+// clearedTokens is how fakePanes records the tokens of an untracked pane.
+const clearedTokens = " | pr= pr_status="
 
 func (p *fakePanes) record(parts ...string) { p.calls = append(p.calls, strings.Join(parts, " | ")) }
 
@@ -128,8 +129,8 @@ func (p *fakePanes) OpenTab(_ context.Context, session, workspace, label, cwd st
 	return fmt.Sprintf("w%d:p1", p.tabs), nil
 }
 
-func (p *fakePanes) SetTitle(_ context.Context, session, pane, title string) error {
-	p.record("title", session, pane, title)
+func (p *fakePanes) ReportMetadata(_ context.Context, session, pane, title string, tokens map[string]string) error {
+	p.record("title", session, pane, title, formatTokens(tokens))
 	if p.failTitle {
 		return errors.New("pane gone")
 	}

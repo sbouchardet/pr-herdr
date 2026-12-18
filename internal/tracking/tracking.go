@@ -33,11 +33,10 @@ type TrackedStore interface {
 // Panes is what the core needs from herdr. session "" is the caller's own session.
 type Panes interface {
 	OpenTab(ctx context.Context, session, workspace, label, cwd string) (paneID string, err error)
-	SetTitle(ctx context.Context, session, paneID, title string) error
+	// ReportMetadata sets the pane's title and metadata tokens; a token with
+	// an empty value is cleared.
+	ReportMetadata(ctx context.Context, session, paneID, title string, tokens map[string]string) error
 	DescribePane(ctx context.Context, session, paneID string) (PaneInfo, error)
-	LabelPane(ctx context.Context, session, paneID, label string) error
-	// LabelTab renames the tab paneID is in.
-	LabelTab(ctx context.Context, session, paneID, label string) error
 	StartAgent(ctx context.Context, session, paneID, name, kind string) error
 	PromptAgent(ctx context.Context, session, paneID, text string) error
 }
@@ -45,8 +44,7 @@ type Panes interface {
 // PaneInfo is what Panes.DescribePane reads about a pane.
 type PaneInfo struct {
 	Workspace string
-	Agent     string   // "" = no agent runs in the pane
-	TabPanes  []string // panes of the pane's tab, the pane included; nil = unknown
+	Agent     string // "" = no agent runs in the pane
 }
 
 // Location is the pane a tracked PR is linked to.
@@ -120,8 +118,8 @@ type Tracking struct {
 
 // Track links an open PR to to.PaneID, or opens a tab for it from its repo's
 // Destination when to names no pane or a pane that tracks another PR; either
-// way it labels the PR's tab (or pane), starts the Destination's agent and
-// sends start_prompt. A PR already tracked keeps its pane unless to names a
+// way it reports the PR on the pane (title and metadata tokens), starts the
+// Destination's agent and sends start_prompt. A PR already tracked keeps its pane unless to names a
 // pane it can take. The PR is stored under GitHub's spelling of its key,
 // whatever case key has.
 func (t *Tracking) Track(ctx context.Context, key string, to Target) (TrackResult, error) {
@@ -158,7 +156,6 @@ func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, t
 	}
 	var left *Location
 	var settled bool
-	var tabLabel string
 	err = t.Store.Update(func(st *state.State) error {
 		e, ok := st.PRs[key]
 		if !ok {
@@ -170,21 +167,19 @@ func (t *Tracking) link(ctx context.Context, key string, snap github.Snapshot, t
 			left = &Location{Session: e.Session, PaneID: e.PaneID}
 		}
 		e.Source, e.PaneID, e.Session, e.Workspace, e.PaneTitle = state.SourceManual, to.PaneID, to.Session, pane.Workspace, line
-		tabLabel = strings.Join(keysIn(st, pane.TabPanes, to.Session), ", ")
 		return nil
 	})
 	if err != nil {
 		return TrackResult{}, err
 	}
-	t.setTitle(ctx, key, to.Session, to.PaneID, line)
+	t.report(ctx, key, to.Session, to.PaneID, line, diff.PaneTokens(snap))
 	if left != nil {
-		t.setTitle(ctx, key, left.Session, left.PaneID, UntrackedTitlePrefix+line)
+		t.reportUntracked(ctx, key, left.Session, left.PaneID, line)
 	}
 	res := TrackResult{Location: Location{Session: to.Session, Workspace: pane.Workspace, PaneID: to.PaneID}}
 	if settled {
 		return res, nil
 	}
-	t.label(ctx, key, to, len(pane.TabPanes), tabLabel)
 	d := t.Cfg.DestinationFor(snap.Repo)
 	if to.DeferAgent {
 		res.AgentDeferred = d.Agent != ""
@@ -237,14 +232,14 @@ func (t *Tracking) openTab(ctx context.Context, key string, snap github.Snapshot
 		return nil
 	})
 	if err != nil {
-		t.setTitle(ctx, key, d.Session, pane, UntrackedTitlePrefix+line)
+		t.reportUntracked(ctx, key, d.Session, pane, line)
 		return TrackResult{}, fmt.Errorf("%s: opened %s but saving the state failed: %w", key, pane, err)
 	}
 	if earlier != nil {
-		t.setTitle(ctx, key, d.Session, pane, UntrackedTitlePrefix+line)
+		t.reportUntracked(ctx, key, d.Session, pane, line)
 		return TrackResult{Location: *earlier, AlreadyTracked: true}, nil
 	}
-	t.setTitle(ctx, key, d.Session, pane, line)
+	t.report(ctx, key, d.Session, pane, line, diff.PaneTokens(snap))
 	return t.brief(ctx, key, snap, d, true, res)
 }
 
@@ -270,7 +265,8 @@ func (t *Tracking) brief(ctx context.Context, key string, snap github.Snapshot, 
 }
 
 // Untrack stops tracking the selected PRs and returns their keys, sorted. Their
-// panes stay open, titled UntrackedTitlePrefix + status.
+// panes stay open, titled UntrackedTitlePrefix + status, without the PR's
+// metadata tokens.
 func (t *Tracking) Untrack(ctx context.Context, sel Selection) ([]string, error) {
 	removed := map[string]*state.Entry{}
 	err := t.Store.Update(func(st *state.State) error {
@@ -290,42 +286,11 @@ func (t *Tracking) Untrack(ctx context.Context, sel Selection) ([]string, error)
 	for k, e := range removed {
 		keys = append(keys, k)
 		if e.PaneID != "" && e.Snapshot != nil {
-			t.setTitle(ctx, k, e.Session, e.PaneID, UntrackedTitlePrefix+diff.StatusLine(*e.Snapshot))
+			t.reportUntracked(ctx, k, e.Session, e.PaneID, diff.StatusLine(*e.Snapshot))
 		}
 	}
 	sort.Strings(keys)
 	return keys, nil
-}
-
-func (t *Tracking) label(ctx context.Context, key string, to Target, tabPanes int, tabLabel string) {
-	switch tabPanes {
-	case 0:
-		return
-	case 1:
-		tabLabel = key
-	default:
-		if err := t.Panes.LabelPane(ctx, to.Session, to.PaneID, key); err != nil {
-			t.Log.Warn("label the pane", "pr", key, "session", to.Session, "pane", to.PaneID, "err", err)
-		}
-	}
-	if err := t.Panes.LabelTab(ctx, to.Session, to.PaneID, tabLabel); err != nil {
-		t.Log.Warn("label the tab", "pr", key, "session", to.Session, "pane", to.PaneID, "err", err)
-	}
-}
-
-func keysIn(st *state.State, panes []string, session string) []string {
-	var keys []string
-	for _, p := range panes {
-		var inPane []string
-		for k, e := range st.PRs {
-			if e.PaneID == p && sameSession(e.Session, session) {
-				inPane = append(inPane, k)
-			}
-		}
-		sort.Strings(inPane)
-		keys = append(keys, inPane...)
-	}
-	return keys
 }
 
 func trackable(s github.Snapshot) bool { return s.State == "OPEN" }
@@ -347,10 +312,16 @@ func sameSession(a, b string) bool {
 	return cmp.Or(a, config.DefaultSession) == cmp.Or(b, config.DefaultSession)
 }
 
-func (t *Tracking) setTitle(ctx context.Context, key, session, pane, title string) {
-	if err := t.Panes.SetTitle(ctx, session, pane, title); err != nil {
-		t.Log.Warn("set pane title", "pr", key, "session", session, "pane", pane, "err", err)
+func (t *Tracking) report(ctx context.Context, key, session, pane, title string, tokens map[string]string) {
+	if err := t.Panes.ReportMetadata(ctx, session, pane, title, tokens); err != nil {
+		t.Log.Warn("report pane metadata", "pr", key, "session", session, "pane", pane, "err", err)
 	}
+}
+
+// reportUntracked titles a pane whose PR is no longer tracked there and clears
+// the PR's tokens.
+func (t *Tracking) reportUntracked(ctx context.Context, key, session, pane, line string) {
+	t.report(ctx, key, session, pane, UntrackedTitlePrefix+line, diff.UntrackedTokens())
 }
 
 // agentName is the name herdr shows for the PR's agent, e.g. "app-7". herdr

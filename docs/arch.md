@@ -133,15 +133,23 @@ user's choice.
 - `start_prompt` is sent once, when `discover` opens the tab or `track` links
   the PR to a pane, so a PR picked when it's already waiting for review still
   gets a first prompt.
-- Until 2026-12-08 `track` only linked and titled the pane: an agent may be busy
-  there. The user reversed it to bring `track` close to `discover`: `track`
-  names the PR's tab after its key (`LabelTab`). When the tab has other panes
-  (`PaneInfo.TabPanes`), it names the pane after the key (`LabelPane`) and the
-  tab after the PRs of its panes, comma-separated, in pane order. The core
-  decides, because the tab's name needs the state. It starts the repo's `agent`
-  unless one already runs in the pane, and sends `start_prompt` to the pane's
-  agent either way. Running `track` again for the pane the PR already has only
-  refreshes its title. The default is one PR per tab: `track` in a pane that
+- `track` links and titles the pane, and renames neither its tab nor the pane
+  (the user's decision, 2026-12-18). From 2026-12-08 it named the tab after the
+  PR and, in a tab with several panes, the pane after the PR and the tab after
+  its panes' PRs, comma-separated: unreadable with a few PRs. The PR now shows
+  through the pane's metadata tokens (below). `discover` still names the tab it
+  opens after the PR. `track` starts the repo's `agent` unless one already runs
+  in the pane, and sends `start_prompt` to the pane's agent either way. Running
+  `track` again for the pane the PR already has only refreshes its title.
+- **Pane metadata.** Every `pane report-metadata` call sets the title (the
+  status line, or `⊘ untracked · …`) and the tokens `pr` (the key) and
+  `pr_status` (`diff.Status`, the status line without the number) together;
+  an untracked pane clears both. The user shows them in herdr's sidebar rows
+  (`$pr`, `$pr_status`). herdr drops tokens when its server restarts and
+  `[[startup]]` restarts the daemon with it, so the daemon's first successful
+  cycle reports every tracked pane (`Poller.RefreshAll`), from the last stored
+  snapshot when a fetch fails; later cycles report a pane only when its status
+  line changes. The default is one PR per tab: `track` in a pane that
   already tracks another PR (same session) opens a new tab from the Destination,
   as `discover` does, or answers where the PR is if it's already tracked. A pane
   holding several PRs is only a leftover of older versions.
@@ -158,7 +166,7 @@ user's choice.
 `track` runs in the pane it links, so that pane's shell isn't free until the
 command exits: herdr answers `agent start` with `agent_pane_busy`
 (`herdr.ErrPaneBusy`). For its own pane, `track` passes `Target.DeferAgent`:
-`Track` links and labels and returns `AgentDeferred`, and `track` launches
+`Track` links and titles the pane and returns `AgentDeferred`, and `track` launches
 `pr-herdr track brief <pr> --pane <id>` detached (`Setsid`, as `daemon start`
 does). That process retries `Tracking.StartAgent` while herdr answers
 `agent_pane_busy` (every 500 ms, up to 60 s): it checks that the PR is still
@@ -237,7 +245,10 @@ herdr rejects agent names outside `^[a-z][a-z0-9_-]{0,31}$` (`agentName`). The
 JSON shapes of these commands come from `herdr api schema --json`.
 
 Not verified yet:
-- `pane rename` (`LabelPane`) and `pane list --workspace` (`DescribePane`);
+- `pane report-metadata --token`/`--clear-token` and the `$pr` sidebar rows;
+- whether a `report-metadata` call without a token keeps the source's earlier
+  tokens (pr-herdr always sends title and tokens together, so it doesn't rely
+  on either answer);
 - whether a `notification show` is visible (it returns success);
 - whether pane shells get `HERDR_PANE_ID` and `HERDR_SESSION`;
 - a second *running* herdr session (only a stopped one was tried).

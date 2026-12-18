@@ -72,8 +72,8 @@ func TestSocketPath(t *testing.T) {
 }
 
 // fakeHerdrBin is a herdr executable that logs "$HERDR_SOCKET_PATH|args" and
-// answers like herdr 0.9.5 for the commands OpenTab, DescribePane, LabelPane and
-// LabelTab use. Its panes run claude in tab w1:t2, shared by w1:p5 and w1:p6.
+// answers like herdr 0.9.5 for the commands OpenTab and DescribePane use. Its
+// panes run claude in workspace w1.
 func fakeHerdrBin(t *testing.T, workspaces string) (bin, log string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -86,9 +86,8 @@ case "$1 $2" in
 "tab create") echo '{"id":"x","result":{"type":"tab_created","tab":{"tab_id":"w1:t2"},"root_pane":{"pane_id":"w1:p5"}}}' ;;
 "workspace create") echo '{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w2"},"tab":{"tab_id":"w2:t1"},"root_pane":{"pane_id":"w2:p1"}}}' ;;
 "pane get") echo '{"id":"x","result":{"type":"pane_info","pane":{"pane_id":"'"$3"'","workspace_id":"w1","tab_id":"w1:t2","agent":"claude"}}}' ;;
-"pane list") echo '{"id":"x","result":{"type":"pane_list","panes":[{"pane_id":"w1:p4","tab_id":"w1:t1"},{"pane_id":"w1:p5","tab_id":"w1:t2"},{"pane_id":"w1:p6","tab_id":"w1:t2"}]}}' ;;
 "tab rename") echo '{"id":"x","result":{"type":"tab_renamed"}}' ;;
-"pane rename") echo '{"id":"x","result":{"type":"pane_renamed"}}' ;;
+"pane report-metadata") echo '{"id":"x","result":{"type":"ok"}}' ;;
 "agent start") echo '{"id":"x","error":{"code":"'"${AGENT_START_CODE:-agent_start_timeout}"'","message":"not ready"}}'; exit 1 ;;
 esac
 `
@@ -192,7 +191,7 @@ func TestDescribePane(t *testing.T) {
 	t.Setenv("HERDR_SOCKET_PATH", "")
 	bin, _ := fakeHerdrBin(t, `[{"workspace_id":"w0","label":"misc"},{"workspace_id":"w1","label":"app PRs"}]`)
 	got, err := CLI{Bin: bin}.DescribePane(context.Background(), "w1:p5")
-	want := PaneInfo{Workspace: "app PRs", Agent: "claude", TabPanes: []string{"w1:p5", "w1:p6"}}
+	want := PaneInfo{Workspace: "app PRs", Agent: "claude"}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v, %v", got, err)
 	}
@@ -219,24 +218,14 @@ func TestStartAgentInABusyPaneIsErrPaneBusy(t *testing.T) {
 	}
 }
 
-func TestLabelPaneRenamesThePane(t *testing.T) {
+func TestReportMetadataSetsAndClearsTokens(t *testing.T) {
 	t.Setenv("HERDR_SOCKET_PATH", "")
 	bin, log := fakeHerdrBin(t, `[]`)
-	if err := (CLI{Bin: bin}).LabelPane(context.Background(), "w1:p5", "acme/app#7"); err != nil {
+	tokens := map[string]string{"pr_status": "", "pr": "acme/app#7"}
+	if err := (CLI{Bin: bin}).ReportMetadata(context.Background(), "w1:p5", "PR #7", tokens); err != nil {
 		t.Fatal(err)
 	}
-	if got := readCalls(t, log); !slices.Equal(got, []string{"|pane rename w1:p5 acme/app#7"}) {
-		t.Fatalf("calls %q", got)
-	}
-}
-
-func TestLabelTabRenamesThePanesTab(t *testing.T) {
-	t.Setenv("HERDR_SOCKET_PATH", "")
-	bin, log := fakeHerdrBin(t, `[]`)
-	if err := (CLI{Bin: bin}).LabelTab(context.Background(), "w1:p5", "acme/app#3, acme/app#7"); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"|pane get w1:p5", "|tab rename w1:t2 acme/app#3, acme/app#7"}
+	want := []string{"|pane report-metadata w1:p5 --source pr-herdr --title PR #7 --token pr=acme/app#7 --clear-token pr_status"}
 	if got := readCalls(t, log); !slices.Equal(got, want) {
 		t.Fatalf("calls %q", got)
 	}
